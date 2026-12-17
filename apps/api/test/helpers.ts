@@ -53,7 +53,7 @@ export function api(app: App, cookie: string) {
     post: (u: string, p?: unknown) => call('POST', u, p ?? {}),
     patch: (u: string, p: unknown) => call('PATCH', u, p),
     del: (u: string) => call('DELETE', u),
-    raw: (opts: Parameters<App['inject']>[0]) => app.inject(opts as any),
+    raw: (opts: any) => app.inject(opts),
   };
 }
 

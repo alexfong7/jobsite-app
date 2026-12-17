@@ -8,7 +8,7 @@ import { conflict, notFound, parse, requirePerm, uuidParam } from '../lib/http.j
 
 const SELECT = `
   SELECT p.*, (SELECT count(*) FROM photos ph WHERE ph.project_id = p.id AND ph.deleted_at IS NULL) AS photo_count,
-         (SELECT max(created_at) FROM photos ph WHERE ph.project_id = p.id AND ph.deleted_at IS NULL) AS last_photo_at
+         (SELECT max(coalesce(taken_at, created_at)) FROM photos ph WHERE ph.project_id = p.id AND ph.deleted_at IS NULL) AS last_photo_at
   FROM projects p`;
 
 export const toProject = (r: Record<string, any>): Project => ({
