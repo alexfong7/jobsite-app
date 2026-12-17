@@ -134,10 +134,11 @@ BEGIN
   -- never copy secrets into the log
   a := a - 'token_hash'; b := b - 'token_hash';
   act := lower(TG_OP);
-  IF TG_TABLE_NAME = 'projects' AND TG_OP = 'UPDATE' AND OLD.status IS DISTINCT FROM NEW.status THEN
-    act := CASE WHEN NEW.status = 'archived' THEN 'archive' WHEN OLD.status = 'archived' THEN 'restore' ELSE 'update' END;
-  ELSIF TG_TABLE_NAME = 'photos' AND TG_OP = 'UPDATE' AND OLD.deleted_at IS DISTINCT FROM NEW.deleted_at THEN
-    act := CASE WHEN NEW.deleted_at IS NULL THEN 'restore' ELSE 'delete' END;
+  -- (compare through jsonb: plpgsql cannot reference a column the triggering table lacks)
+  IF TG_TABLE_NAME = 'projects' AND TG_OP = 'UPDATE' AND (a->>'status') IS DISTINCT FROM (b->>'status') THEN
+    act := CASE WHEN a->>'status' = 'archived' THEN 'archive' WHEN b->>'status' = 'archived' THEN 'restore' ELSE 'update' END;
+  ELSIF TG_TABLE_NAME = 'photos' AND TG_OP = 'UPDATE' AND (a->>'deleted_at') IS DISTINCT FROM (b->>'deleted_at') THEN
+    act := CASE WHEN a->>'deleted_at' IS NULL THEN 'restore' ELSE 'delete' END;
   END IF;
   cid := (a->>'company_id')::uuid;
   eid := coalesce(a->>'id', a->>'user_id');
@@ -165,7 +166,8 @@ CREATE POLICY tenant ON audit_log USING (company_id = app_company_id()) WITH CHE
 CREATE POLICY tenant ON memberships USING (company_id = app_company_id() OR user_id = app_user_id())
   WITH CHECK (company_id = app_company_id());
 CREATE POLICY tenant ON companies USING (id = app_company_id()
-  OR EXISTS (SELECT 1 FROM memberships m WHERE m.company_id = companies.id AND m.user_id = app_user_id() AND m.removed_at IS NULL))
+  OR EXISTS (SELECT 1 FROM memberships m WHERE m.company_id = companies.id AND m.user_id = app_user_id() AND m.removed_at IS NULL)
+  OR EXISTS (SELECT 1 FROM invites i WHERE i.company_id = companies.id AND i.token_hash = nullif(current_setting('app.invite_token_hash', true), '')))
   WITH CHECK (id = app_company_id());
 -- An invite is visible inside its company, or to whoever holds its token (to accept it).
 CREATE POLICY tenant ON invites USING (company_id = app_company_id()
