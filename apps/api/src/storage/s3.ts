@@ -34,7 +34,8 @@ export class S3Store implements ObjectStore {
     }
   }
 
-  signedUrl(key: string, ttlSeconds: number) {
-    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key }), { expiresIn: ttlSeconds });
+  signedUrl(key: string, ttlSeconds: number, opts?: { downloadName?: string }) {
+    const disposition = opts?.downloadName ? `attachment; filename="${opts.downloadName.replace(/[^\w .()-]+/g, '_')}"` : undefined;
+    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key, ResponseContentDisposition: disposition }), { expiresIn: ttlSeconds });
   }
 }

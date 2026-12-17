@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { PHOTO_TAGS, type Photo, type Project } from '@jobsite/shared';
+import { companyTerms, PHOTO_TAGS, type Photo, type Project } from '@jobsite/shared';
 import { api, ApiError } from '../api';
 import { CaptureButton } from '../components/Capture';
-import { Empty, Field, fmtDate, fmtWhen, Icon, Modal } from '../components/ui';
-import type { OutboxPhoto } from '../offline/db';
-import { queue, useApp, useCached, useQueue } from '../state';
+import { Empty, Field, fmtBytes, fmtDate, fmtWhen, Icon, Modal } from '../components/ui';
+import { PendingThumb } from '../components/Pending';
+import { DocumentsSection } from './Documents';
+import { ReceiptsList } from './Receipts';
+import { ProjectSchedule } from './Schedule';
+import { useApp, useCached, useQueue } from '../state';
 import { colorFor, ProjectForm } from './Projects';
 
 export function ProjectPage() {
   const { id = '' } = useParams();
-  const { can, toast } = useApp();
+  const { can, toast, me } = useApp();
+  const [tab, setTab] = useState<'photos' | 'docs' | 'receipts' | 'schedule'>('photos');
   const proj = useCached(`project:${id}`, () => api.project(id), [id]);
   const p = proj.data?.project;
   const [editing, setEditing] = useState(false);
@@ -33,7 +37,7 @@ export function ProjectPage() {
         <div className="grow">
           <div className="chips"><span className="chip c-n">{p.type}</span><span className={`chip ${p.status === 'archived' ? 'c-n' : p.status === 'pre' ? 'c-sub' : 'c-ok'}`}>{p.status === 'archived' ? 'Archived' : p.status === 'pre' ? 'Pre-construction' : 'Active'}</span></div>
           <h1 className="h1"><span className="dot" style={{ background: colorFor(p.id) }} />{p.name}</h1>
-          <div className="mute">{[p.address, p.client, p.startDate && `Started ${fmtDate(p.startDate)}`, p.phase].filter(Boolean).join(' · ')}</div>
+          <div className="mute">{[p.address, p.client && `${companyTerms(me?.company.kind ?? '').clientShort}: ${p.client}`, p.startDate && `Started ${fmtDate(p.startDate)}`, p.phase].filter(Boolean).join(' · ')}</div>
         </div>
         <div className="tools">
           <CaptureButton project={p} />
@@ -42,11 +46,19 @@ export function ProjectPage() {
         </div>
       </div>
       {proj.stale && <div className="note">Offline: project details from your last visit.</div>}
-      <PhotoSection project={p} onCountChange={() => void proj.reload()} />
+      <div className="seg" role="tablist">
+        {([['photos', 'Photos'], ['docs', 'Documents'], ['receipts', 'Receipts'], ['schedule', 'Schedule']] as const)
+          .filter(([k]) => (k === 'docs' ? can('doc.view') : k === 'receipts' ? can('receipt.view.own') : k === 'schedule' ? can('schedule.view') : true))
+          .map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
+      {tab === 'photos' && <PhotoSection project={p} onCountChange={() => void proj.reload()} />}
+      {tab === 'docs' && <DocumentsSection project={p} />}
+      {tab === 'receipts' && <ReceiptsList fixedProject={p} />}
+      {tab === 'schedule' && <ProjectSchedule project={p} />}
       {editing && <ProjectForm project={p} onClose={() => setEditing(false)} onSaved={(np) => proj.setData({ project: np })} />}
       {confirmArchive && (
         <Modal title={p.status === 'archived' ? `Restore ${p.name}?` : `Archive ${p.name}?`} onClose={() => setConfirmArchive(false)}>
-          <p>{p.status === 'archived' ? 'It moves back to current projects.' : 'It leaves current lists, and no new photos can be added. Every photo is kept and you can restore it any time.'}</p>
+          <p>{p.status === 'archived' ? 'It moves back to current projects.' : 'It leaves current lists, and nothing new can be added. Every photo, receipt, document and schedule item is kept, and you can restore it any time.'}</p>
           <div className="acts"><button className="btn" onClick={() => setConfirmArchive(false)}>Cancel</button><button className="btn pri" onClick={() => void toggleArchive()} data-autofocus>{p.status === 'archived' ? 'Restore' : 'Archive'}</button></div>
         </Modal>
       )}
@@ -109,18 +121,6 @@ function PhotoSection({ project, onCountChange }: { project: Project; onCountCha
   );
 }
 
-function PendingThumb({ it }: { it: OutboxPhoto }) {
-  const url = useMemo(() => URL.createObjectURL(it.thumb), [it.thumb]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
-  const label = it.status === 'uploading' ? 'Uploading' : it.status === 'failed' ? 'Needs attention' : 'Waiting';
-  return (
-    <div className={`thumb pending ${it.status}`} title={it.lastError || label}>
-      <img src={url} alt="" /><span className="lb"><Icon n={it.status === 'failed' ? 'alert' : 'upload'} />{label}</span>
-      {it.status === 'failed' && <button className="retry" onClick={() => void queue.retry(it.id)}>Retry</button>}
-    </div>
-  );
-}
-
 function PhotoViewer({ photo, onClose, onChanged, onRestored }: { photo: Photo; onClose: () => void; onChanged: (p: Photo | null) => void; onRestored: () => void }) {
   const { me, can, toast } = useApp();
   const mine = photo.createdBy.id === me?.user.id;
@@ -150,7 +150,7 @@ function PhotoViewer({ photo, onClose, onChanged, onRestored }: { photo: Photo; 
       ) : photo.caption && <p>{photo.caption}</p>}
       <div className="acts spread">
         <div className="tools">
-          <a className="btn" href={photo.url} download={`${photo.id}.jpg`} target="_blank" rel="noreferrer"><Icon n="upload" className="flip" />Download</a>
+          <a className="btn" href={photo.originalUrl} title="The file exactly as the camera made it"><Icon n="download" />Original{photo.bytes ? ` (${fmtBytes(photo.bytes)})` : ''}</a>
           {canDelete && <button className="btn" onClick={() => void remove()}><Icon n="trash" />Remove</button>}
         </div>
         {canEdit && <button className="btn pri" disabled={!dirty} onClick={() => void save()}>Save changes</button>}

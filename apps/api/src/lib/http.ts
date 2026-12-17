@@ -1,6 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Permission, Role } from '@jobsite/shared';
-import { can } from '@jobsite/shared';
 import { z } from 'zod';
 import type { RequestContext } from '../db/pool.js';
 
@@ -15,6 +14,8 @@ export interface AuthedContext extends RequestContext {
   userId: string;
   companyId: string;
   role: Role;
+  /** This person's permissions in this company: role defaults plus company adjustments. */
+  perms: ReadonlySet<Permission>;
   sessionId: string;
 }
 
@@ -28,7 +29,7 @@ export function requireAuth(req: FastifyRequest): AuthedContext {
 }
 export function requirePerm(req: FastifyRequest, p: Permission): AuthedContext {
   const a = requireAuth(req);
-  if (!can(a.role, p)) throw forbidden();
+  if (!a.perms.has(p)) throw forbidden();
   return a;
 }
 

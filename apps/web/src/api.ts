@@ -1,5 +1,6 @@
-import type { AuditEntry, Invite, Me, Member, Photo, Project } from '@jobsite/shared';
-import type { OutboxPhoto } from './offline/db';
+import type { AuditEntry, Invite, Invoice, Me, Member, Photo, Project, ProjectDocument, Receipt, ScheduleItem } from '@jobsite/shared';
+import type { CapturePayload, OutboxItem } from './offline/db';
+import { sha256Hex } from './offline/image';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code: string) { super(message); }
@@ -52,17 +53,60 @@ export const api = {
   setRole: (uid: string, role: string) => call<{ ok: true }>('PATCH', `/api/members/${uid}`, { role }),
   removeMember: (uid: string) => call<{ ok: true }>('POST', `/api/members/${uid}/remove`, {}),
   audit: () => call<{ entries: AuditEntry[] }>('GET', '/api/audit'),
+  companyPermissions: () => call<{ permissions: string[]; resolved: Record<string, string[]> }>('GET', '/api/company/permissions'),
+
+  receipts: (f: Record<string, string> = {}) => call<{ receipts: Receipt[] }>('GET', `/api/receipts?${qs(f)}`),
+  receipt: (id: string) => call<{ receipt: Receipt }>('GET', `/api/receipts/${id}`),
+  updateReceipt: (id: string, b: unknown) => call<{ receipt: Receipt }>('PATCH', `/api/receipts/${id}`, b),
+  deleteReceipt: (id: string) => call<{ ok: true }>('DELETE', `/api/receipts/${id}`),
+  restoreReceipt: (id: string) => call<{ receipt: Receipt }>('POST', `/api/receipts/${id}/restore`, {}),
+
+  invoices: (f: Record<string, string> = {}) => call<{ invoices: Invoice[] }>('GET', `/api/invoices?${qs(f)}`),
+  createInvoice: (b: unknown) => call<{ invoice: Invoice }>('POST', '/api/invoices', b),
+  updateInvoice: (id: string, b: unknown) => call<{ invoice: Invoice }>('PATCH', `/api/invoices/${id}`, b),
+  deleteInvoice: (id: string) => call<{ ok: true }>('DELETE', `/api/invoices/${id}`),
+  restoreInvoice: (id: string) => call<{ invoice: Invoice }>('POST', `/api/invoices/${id}/restore`, {}),
+  attachInvoiceFile: async (id: string, file: File) =>
+    upload<{ invoice: Invoice }>(`/api/invoices/${id}/file`, { fileName: file.name, sha256: await sha256Hex(file) }, { file }),
+
+  schedule: (f: Record<string, string>) => call<{ items: ScheduleItem[] }>('GET', `/api/schedule?${qs(f)}`),
+  createScheduleItem: (b: unknown) => call<{ item: ScheduleItem }>('POST', '/api/schedule', b),
+  updateScheduleItem: (id: string, b: unknown) => call<{ item: ScheduleItem }>('PATCH', `/api/schedule/${id}`, b),
+  deleteScheduleItem: (id: string) => call<{ ok: true }>('DELETE', `/api/schedule/${id}`),
+  restoreScheduleItem: (id: string) => call<{ item: ScheduleItem }>('POST', `/api/schedule/${id}/restore`, {}),
+
+  documents: (pid: string) => call<{ documents: ProjectDocument[] }>('GET', `/api/projects/${pid}/documents`),
+  uploadDocument: async (pid: string, id: string, file: File, title: string, category: string) =>
+    upload<{ document: ProjectDocument }>(`/api/projects/${pid}/documents/${id}`, { title, category, fileName: file.name, sha256: await sha256Hex(file) }, { file }),
+  updateDocument: (id: string, b: unknown) => call<{ document: ProjectDocument }>('PATCH', `/api/documents/${id}`, b),
+  deleteDocument: (id: string) => call<{ ok: true }>('DELETE', `/api/documents/${id}`),
+  restoreDocument: (id: string) => call<{ document: ProjectDocument }>('POST', `/api/documents/${id}/restore`, {}),
 };
 
-/** Used by the upload queue. Returns a status instead of throwing, so the queue can decide what to do. */
-export async function uploadQueuedPhoto(it: OutboxPhoto): Promise<{ status: number; message?: string }> {
+const qs = (f: Record<string, string>) => new URLSearchParams(Object.entries(f).filter(([, v]) => v !== '' && v != null)).toString();
+
+/** Direct (online) multipart upload, used for documents and invoice attachments. */
+async function upload<T>(url: string, meta: object, files: Record<string, Blob>): Promise<T> {
   const form = new FormData();
-  form.append('meta', JSON.stringify(it.meta));
-  form.append('image', it.image, `${it.id}.jpg`);
-  form.append('thumb', it.thumb, `${it.id}_t.jpg`);
-  const res = await fetch(`/api/projects/${it.projectId}/photos/${it.id}`, {
-    method: 'PUT', body: form, credentials: 'same-origin', headers: { 'x-requested-with': 'jobsite' },
-  });
+  form.append('meta', JSON.stringify(meta));
+  for (const [k, b] of Object.entries(files)) form.append(k, b, (b as File).name || k);
+  let res: Response;
+  try { res = await fetch(url, { method: 'PUT', body: form, credentials: 'same-origin', headers: { 'x-requested-with': 'jobsite' } }); }
+  catch { throw new ApiError(0, 'No connection. Documents need signal to upload.', 'offline'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.message || `Upload failed (${res.status})`, data.error || 'error');
+  return data as T;
+}
+
+/** Used by the upload queue. Returns a status instead of throwing, so the queue can decide what to do. */
+export async function uploadQueued(it: OutboxItem, p: CapturePayload): Promise<{ status: number; message?: string }> {
+  const form = new FormData();
+  form.append('meta', JSON.stringify(p.meta));
+  form.append('image', p.original, 'original');
+  form.append('preview', p.preview, 'preview.jpg');
+  form.append('thumb', p.thumb, 'thumb.jpg');
+  const url = it.kind === 'receipt' ? `/api/receipts/${it.id}` : `/api/projects/${it.projectId}/photos/${it.id}`;
+  const res = await fetch(url, { method: 'PUT', body: form, credentials: 'same-origin', headers: { 'x-requested-with': 'jobsite' } });
   const data = await res.json().catch(() => ({}));
   return { status: res.status, message: data.message };
 }

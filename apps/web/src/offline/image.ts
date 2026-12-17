@@ -1,7 +1,8 @@
 /**
- * Prepare a photo on the phone before it is queued: shrink to a sensible size (a 4 MB camera
- * file becomes roughly 0.5 MB), make a thumbnail, and fingerprint the exact bytes we will
- * send so the server can prove nothing was corrupted on the way.
+ * Prepare a photo on the phone before it is queued. The original file is kept exactly as the
+ * camera made it. Beside it we make a compressed preview for browsing (a 4 MB camera file gives
+ * a preview of roughly 0.5 MB) and a small thumbnail, and fingerprint the original so the server
+ * can prove nothing was corrupted on the way.
  */
 export const MAX_EDGE = 2400;
 export const THUMB_EDGE = 480;
@@ -26,9 +27,13 @@ export async function preparePhoto(file: File) {
   // imageOrientation 'from-image' applies the camera's EXIF rotation, so photos are upright.
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
   try {
-    const main = await draw(bitmap, MAX_EDGE, 0.82);
+    const preview = await draw(bitmap, MAX_EDGE, 0.82);
     const thumb = await draw(bitmap, THUMB_EDGE, 0.7);
-    return { image: main.blob, thumb: thumb.blob, width: main.w, height: main.h, sha256: await sha256Hex(main.blob), takenAt: file.lastModified ? new Date(file.lastModified).toISOString() : null };
+    return {
+      original: file as Blob, preview: preview.blob, thumb: thumb.blob,
+      width: bitmap.width, height: bitmap.height, sha256: await sha256Hex(file),
+      takenAt: file.lastModified ? new Date(file.lastModified).toISOString() : null,
+    };
   } finally {
     bitmap.close();
   }

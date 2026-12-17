@@ -10,12 +10,18 @@ import type { Db } from './db/pool.js';
 import { createPool } from './db/pool.js';
 import { HttpError, sendError } from './lib/http.js';
 import { memberRoutes } from './routes/members.js';
-import { MAX_IMAGE_BYTES, photoRoutes } from './routes/photos.js';
+import { fileRoutes } from './routes/files.js';
+import { MAX_ORIGINAL_BYTES, photoRoutes } from './routes/photos.js';
 import { projectRoutes } from './routes/projects.js';
+import { documentRoutes } from './routes/documents.js';
+import { invoiceRoutes } from './routes/invoices.js';
+import { receiptRoutes } from './routes/receipts.js';
+import { scheduleRoutes } from './routes/schedule.js';
+import { createReceiptReader, type ReceiptReader } from './receipts/reader.js';
 import type { ObjectStore } from './storage/index.js';
 import { createStore } from './storage/index.js';
 
-export async function buildApp(cfg: Config, deps: { db?: Db; store?: ObjectStore } = {}) {
+export async function buildApp(cfg: Config, deps: { db?: Db; store?: ObjectStore; reader?: ReceiptReader } = {}) {
   const db = deps.db ?? createPool(cfg.databaseUrl);
   const store = deps.store ?? createStore(cfg);
   const app = Fastify({
@@ -26,7 +32,7 @@ export async function buildApp(cfg: Config, deps: { db?: Db; store?: ObjectStore
 
   await app.register(helmet, { contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'same-origin' } });
   await app.register(cookie);
-  await app.register(multipart, { limits: { fileSize: MAX_IMAGE_BYTES } });
+  await app.register(multipart, { limits: { fileSize: MAX_ORIGINAL_BYTES } });
   await app.register(rateLimit, { max: cfg.env === 'test' ? 10_000 : 600, timeWindow: '1 minute' });
 
   app.decorateRequest('auth', null);
@@ -50,9 +56,14 @@ export async function buildApp(cfg: Config, deps: { db?: Db; store?: ObjectStore
     await db.query('SELECT 1');
     return { ok: true };
   });
-  authRoutes(app, db, cfg.env === 'production', cfg.env === 'test' ? 10_000 : 10);
+  authRoutes(app, db, cfg.env === 'production', cfg.env === 'test' ? 10_000 : 10, cfg.deviceKeySecret);
   projectRoutes(app, db);
   photoRoutes(app, db, store);
+  fileRoutes(app, store);
+  receiptRoutes(app, db, store, deps.reader ?? createReceiptReader());
+  invoiceRoutes(app, db, store);
+  scheduleRoutes(app, db);
+  documentRoutes(app, db, store);
   memberRoutes(app, db, cfg.publicOrigin);
 
   app.addHook('onClose', async () => { if (!deps.db) await db.end(); });

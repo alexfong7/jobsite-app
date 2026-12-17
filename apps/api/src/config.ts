@@ -19,6 +19,9 @@ const DEV_DEFAULTS = {
   DATABASE_ADMIN_URL: 'postgres://jobsite_owner:jobsite_owner_dev@127.0.0.1:54329/jobsite',
   SESSION_SECRET: 'dev-only-session-secret-not-for-production-use',
   FILE_SIGNING_SECRET: 'dev-only-file-signing-secret-not-for-production',
+  // Derives each person's key for locking their not-yet-uploaded captures on a device.
+  // Changing it in production would leave captures still waiting on phones unreadable.
+  DEVICE_KEY_SECRET: 'dev-only-device-key-secret-not-for-production-use',
 };
 
 export interface Config {
@@ -26,6 +29,7 @@ export interface Config {
   databaseUrl: string;
   databaseAdminUrl: string;
   fileSigningSecret: string;
+  deviceKeySecret: string;
   publicOrigin: string;
   port: number;
   storage:
@@ -43,12 +47,15 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   };
   const secret = get('FILE_SIGNING_SECRET');
   if (env === 'production' && secret.length < 32) throw new Error('FILE_SIGNING_SECRET must be at least 32 characters');
+  const deviceKeySecret = get('DEVICE_KEY_SECRET');
+  if (env === 'production' && deviceKeySecret.length < 32) throw new Error('DEVICE_KEY_SECRET must be at least 32 characters');
   const driver = (process.env.STORAGE_DRIVER || 'local') as 'local' | 's3';
   const cfg: Config = {
     env,
     databaseUrl: get('DATABASE_URL'),
     databaseAdminUrl: get('DATABASE_ADMIN_URL'),
     fileSigningSecret: secret,
+    deviceKeySecret,
     publicOrigin: process.env.PUBLIC_ORIGIN || 'http://localhost:5173',
     port: Number(process.env.API_PORT || 8787),
     storage:

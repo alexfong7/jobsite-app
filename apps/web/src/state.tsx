@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Me, Permission } from '@jobsite/shared';
-import { can } from '@jobsite/shared';
-import { api, ApiError, uploadQueuedPhoto } from './api';
+import { api, ApiError, uploadQueued } from './api';
 import { cacheClear, cacheGet, cacheSet } from './offline/db';
 import { UploadQueue, type QueueState } from './offline/sync';
+import { lock, unlock } from './offline/vault';
 
-export const queue = new UploadQueue(uploadQueuedPhoto);
+export const queue = new UploadQueue(uploadQueued);
 // Wake the queue whenever there is a chance it can make progress.
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => void queue.kick());
@@ -33,7 +33,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const m = await api.me();
-      setMe(m); await cacheSet('me', m);
+      // A different person (or company) on this device: drop the previous person's cached lists.
+      const prev = await cacheGet<Me>('me');
+      if (prev && (prev.data.user.id !== m.user.id || prev.data.company.id !== m.company.id)) await cacheClear();
+      if (m.deviceKey) await unlock(m.user.id, m.company.id, m.deviceKey);
+      const { deviceKey: _k, ...safe } = m; // the key itself is never written to the cache
+      setMe(m); await cacheSet('me', safe);
       queue.setSession({ userId: m.user.id, companyId: m.company.id });
     } catch (e) {
       // No signal: open with the last known account so capture still works.
@@ -51,16 +56,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, [refresh]);
 
+  /*
+   * Captures still waiting stay on the device, encrypted. Removing the key makes them unreadable
+   * here until the same person signs in again, when they unlock and upload.
+   */
   const signOut = useCallback(async () => {
     await api.logout().catch(() => {});
-    await cacheClear();           // photos still waiting to upload are kept; they send after the same person signs in again
+    await lock();
+    await cacheClear();
     setMe(null); queue.setSession(null);
   }, []);
 
   const toast = useCallback((msg: string, action?: { label: string; run: () => void }) => setT({ msg, action, id: Date.now() }), []);
   useEffect(() => { if (!t) return; const h = setTimeout(() => setT(null), t.action ? 6000 : 3500); return () => clearTimeout(h); }, [t]);
 
-  const value = useMemo<Ctx>(() => ({ me, loading, offline, refresh, signOut, toast, can: (p) => Boolean(me && can(me.role, p)) }), [me, loading, offline, refresh, signOut, toast]);
+  const value = useMemo<Ctx>(() => ({ me, loading, offline, refresh, signOut, toast, can: (p) => Boolean(me?.permissions?.includes(p)) }), [me, loading, offline, refresh, signOut, toast]);
   return (
     <C.Provider value={value}>
       {children}
@@ -70,7 +80,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 }
 
 export function useQueue() {
-  const [s, setS] = useState<QueueState>({ waiting: 0, uploading: false, failed: 0, paused: null, items: [] });
+  const [s, setS] = useState<QueueState>({ waiting: 0, uploading: false, failed: 0, paused: null, items: [], recent: [] });
   useEffect(() => queue.subscribe(setS), []);
   return s;
 }

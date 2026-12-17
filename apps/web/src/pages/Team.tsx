@@ -49,6 +49,7 @@ export function Team() {
       <section className="card">
         <div className="hd"><h2 className="h2">What each role can do</h2></div>
         <div className="list">{ROLES.map((r) => <div className="row" key={r}><span className="chip c-n role-chip">{ROLE_LABEL[r]}</span><span className="grow">{ROLE_HELP[r]}</span></div>)}</div>
+        <PermissionTable />
       </section>
       {members.data && !members.data.members.length && <Empty icon="users" title="No team members" />}
       {inviting && <InviteForm onClose={() => { setInviting(false); void invites.reload(); }} />}
@@ -106,5 +107,47 @@ export function Activity() {
         {data && !data.entries.length && <div className="empty">No activity yet.</div>}
       </div></section>
     </>
+  );
+}
+
+const PERM_GROUPS: [string, string[]][] = [
+  ['Projects', ['project.view', 'project.view.archived', 'project.create', 'project.edit', 'project.archive']],
+  ['Photos', ['photo.add', 'photo.edit.own', 'photo.edit.any', 'photo.delete.any']],
+  ['Receipts', ['receipt.add', 'receipt.view.any', 'receipt.review']],
+  ['Invoices', ['invoice.view', 'invoice.manage']],
+  ['Schedule', ['schedule.view', 'schedule.manage']],
+  ['Documents', ['doc.view', 'doc.manage']],
+  ['Team', ['member.manage', 'audit.view', 'company.settings']],
+];
+const PERM_LABEL: Record<string, string> = {
+  'project.view': 'See current projects', 'project.view.archived': 'See archived projects', 'project.create': 'Create projects', 'project.edit': 'Edit projects', 'project.archive': 'Archive and restore',
+  'photo.add': 'Add photos', 'photo.edit.own': 'Edit own photos', 'photo.edit.any': 'Edit anyone\'s photos', 'photo.delete.any': 'Remove anyone\'s photos',
+  'receipt.add': 'Add receipts', 'receipt.view.any': 'See everyone\'s receipts', 'receipt.review': 'Review receipts',
+  'invoice.view': 'See incoming invoices', 'invoice.manage': 'Enter and update invoices',
+  'schedule.view': 'See the schedule', 'schedule.manage': 'Plan the schedule', 'doc.view': 'Open documents', 'doc.manage': 'Upload documents',
+  'member.manage': 'Invite and manage people', 'audit.view': 'See the activity log', 'company.settings': 'Company settings',
+};
+
+/** What each role can do in this company, as the server resolves it. Read-only for now. */
+function PermissionTable() {
+  const [open, setOpen] = useState(false);
+  const perms = useCached('company:perms', () => api.companyPermissions(), []);
+  const r = perms.data?.resolved;
+  return (
+    <div>
+      <button className="lnk" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} detailed permissions</button>
+      {open && r && (
+        <div className="tscroll">
+          <table className="ptable perm">
+            <thead><tr><th />{ROLES.map((role) => <th key={role}>{ROLE_LABEL[role]}</th>)}</tr></thead>
+            <tbody>{PERM_GROUPS.flatMap(([g, ps]) => [
+              <tr key={g} className="grp"><td colSpan={4}>{g}</td></tr>,
+              ...ps.map((p) => <tr key={p}><td>{PERM_LABEL[p]}</td>{ROLES.map((role) => <td key={role} className="c">{r[role]?.includes(p) ? <Icon n="check" className="ok-t" /> : <span className="mute">–</span>}</td>)}</tr>),
+            ])}</tbody>
+          </table>
+          <p className="mute small">These are the starting permissions. They can be adjusted per company later without changing the app.</p>
+        </div>
+      )}
+    </div>
   );
 }

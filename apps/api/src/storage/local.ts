@@ -39,9 +39,11 @@ export class LocalStore implements ObjectStore {
     return createHmac('sha256', this.secret).update(`${key}\n${expires}`).digest('base64url');
   }
 
-  async signedUrl(key: string, ttlSeconds: number) {
-    const expires = String(Math.floor(Date.now() / 1000) + ttlSeconds);
-    return `/files/${key}?e=${expires}&s=${this.sign(key, expires)}`;
+  async signedUrl(key: string, ttlSeconds: number, opts?: { downloadName?: string }) {
+    // Round expiry up to the minute so the same file keeps the same URL briefly (browser cache works).
+    const expires = String(Math.ceil((Date.now() / 1000 + ttlSeconds) / 60) * 60);
+    const dl = opts?.downloadName ? `&dl=${encodeURIComponent(opts.downloadName)}` : '';
+    return `/files/${key}?e=${expires}&s=${this.sign(key, expires)}${dl}`;
   }
 
   verifySignature(key: string, expires: string, sig: string) {

@@ -8,6 +8,10 @@ const P: Record<string, string> = {
   cloud: 'M7 18a4 4 0 01-.5-8 6 6 0 0111.5 1.5A3.5 3.5 0 0117.5 18z', cloudOff: 'M3 3l18 18M7 18a4 4 0 01-.5-8M10 6.5A6 6 0 0118 11.5a3.5 3.5 0 012.5 5',
   check: 'M5 12l5 5 9-10', alert: 'M12 3l10 18H2zM12 10v4M12 17.5v.5', log: 'M8 3h8v3H8zM6 4.5H5V21h14V4.5h-1M9 11h6M9 15h6M9 19h3',
   out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10', copy: 'M8 8h12v12H8zM4 16V4h12', upload: 'M12 16V4M7 9l5-5 5 5M5 20h14',
+  receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3', invoice: 'M6 3h9l4 4v14H6zM14 3v5h5M12 11v7M14.5 12.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 1.9s1.1 1.6 2.5 1.8 2.5.8 2.5 1.9-1.1 1.9-2.5 1.9c-1 0-2-.5-2.5-1.5',
+  calendar: 'M4 6h16v15H4zM4 10h16M8 3v5M16 3v5', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z', doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  download: 'M12 4v12M7 11l5 5 5-5M5 20h14', lock: 'M6 11h12v10H6zM8 11V7a4 4 0 018 0v4', paperclip: 'M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7',
 };
 export function Icon({ n, className = '' }: { n: keyof typeof P | string; className?: string }) {
   return <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={P[n] || ''} /></svg>;
@@ -54,3 +58,36 @@ export const fmtWhen = (iso: string) => {
   if (mins < 24 * 60) return `${Math.floor(mins / 60)} h ago`;
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 };
+
+/** Cents to "$1,234.56". */
+export const money = (cents: number | null | undefined) =>
+  cents == null ? '—' : (cents / 100).toLocaleString(undefined, { style: 'currency', currency: 'USD' });
+/** "$1,234.5" or "1234.50" to cents; null if blank; NaN if unreadable. */
+export function parseMoney(s: string): number | null {
+  const t = s.replace(/[$,\s]/g, '');
+  if (!t) return null;
+  if (!/^\d+(\.\d{0,2})?$/.test(t)) return NaN;
+  return Math.round(Number(t) * 100);
+}
+export const centsToInput = (c: number | null | undefined) => (c == null ? '' : (c / 100).toFixed(2));
+
+/** Dates as YYYY-MM-DD in local time (what people mean by "today" on a job site). */
+export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const parseYmd = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y!, m! - 1, d!); };
+export const addDays = (s: string, n: number) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
+export const today = () => ymd(new Date());
+/** Monday of the week containing the date. */
+export const weekStart = (s: string) => { const d = parseYmd(s); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return ymd(d); };
+export const fmtDay = (s: string, opts: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' }) => parseYmd(s).toLocaleDateString(undefined, opts);
+export const fmtYmd = (s: string | null) => (s ? fmtDay(s, { month: 'short', day: 'numeric', year: parseYmd(s).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }) : '—');
+
+export function Confirm({ title, children, action, danger, onYes, onClose }: { title: string; children: ReactNode; action: string; danger?: boolean; onYes: () => void; onClose: () => void }) {
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div>{children}</div>
+      <div className="acts"><button className="btn" onClick={onClose} data-autofocus>Cancel</button><button className={`btn ${danger ? 'danger' : 'pri'}`} onClick={onYes}>{action}</button></div>
+    </Modal>
+  );
+}
+
+export const fmtBytes = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);

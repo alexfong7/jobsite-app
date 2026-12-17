@@ -1,26 +1,32 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from './db';
+import { db, type CapturePayload } from './db';
 import { backoffMs, classify, UploadQueue } from './sync';
+import { getKey, lock, unlock } from './vault';
 
 const who = { userId: 'u1', companyId: 'c1' };
-const photo = (id: string, over: Partial<{ userId: string; companyId: string }> = {}) => ({
-  id, kind: 'photo' as const, ...who, ...over, projectId: 'p1',
-  image: new Blob(['img-' + id], { type: 'image/jpeg' }), thumb: new Blob(['t'], { type: 'image/jpeg' }),
-  meta: { caption: '', tag: 'Framing', takenAt: null, sha256: 'x'.repeat(64), width: 10, height: 10 },
-  createdAt: new Date().toISOString(),
+const other = { userId: 'u2', companyId: 'c1' };
+// 32-byte keys as the server sends them (base64url)
+const KEY1 = Buffer.alloc(32, 1).toString('base64url'), KEY2 = Buffer.alloc(32, 2).toString('base64url');
+
+const item = (id: string) => ({ id, kind: 'photo' as const, projectId: 'p1', createdAt: new Date(Date.now() + id.charCodeAt(0)).toISOString(), bytes: 10 });
+const payload = (id: string): CapturePayload => ({
+  meta: { caption: 'Secret caption ' + id, tag: 'Framing', sha256: 'x'.repeat(64) },
+  original: new Blob(['ORIGINAL-' + id], { type: 'image/jpeg' }), preview: new Blob(['p'], { type: 'image/jpeg' }), thumb: new Blob(['t-' + id], { type: 'image/jpeg' }),
 });
 
 function harness(responses: number[]) {
   let clock = 1_000_000, online = true;
   const calls: string[] = [];
-  const q = new UploadQueue(async (it) => { calls.push(it.id); const s = responses.shift() ?? 201; if (s === -1) throw new Error('net'); return { status: s }; },
+  const got: Record<string, CapturePayload> = {};
+  const q = new UploadQueue(async (it, p) => { calls.push(it.id); got[it.id] = p; const s = responses.shift() ?? 201; if (s === -1) throw new Error('net'); return { status: s }; },
     () => clock, () => online);
-  return { q, calls, advance: (ms: number) => { clock += ms; }, setOnline: (v: boolean) => { online = v; } };
+  return { q, calls, got, advance: (ms: number) => { clock += ms; }, setOnline: (v: boolean) => { online = v; } };
 }
 const remaining = async () => (await (await db()).getAll('outbox')).map((x) => `${x.id}:${x.status}:${x.attempts}`);
+async function signIn(q: UploadQueue, w: typeof who, key: string) { await unlock(w.userId, w.companyId, key); q.setSession(w); }
 
-beforeEach(async () => { await (await db()).clear('outbox'); });
+beforeEach(async () => { const d = await db(); await d.clear('outbox'); await d.clear('recent'); await lock(); });
 
 describe('server answers', () => {
   it('classifies outcomes', () => {
@@ -37,9 +43,9 @@ describe('upload queue', () => {
   it('holds photos while offline and sends them when the connection returns', async () => {
     const h = harness([]);
     h.setOnline(false);
-    h.q.setSession(who);
-    await h.q.enqueue(photo('a'));
-    await h.q.enqueue(photo('b'));
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('a'), payload('a'));
+    await h.q.enqueue(item('b'), payload('b'));
     await h.q.kick();
     expect(h.calls).toEqual([]);
     expect(await remaining()).toHaveLength(2);
@@ -51,8 +57,8 @@ describe('upload queue', () => {
 
   it('retries transient failures with the same id and backs off', async () => {
     const h = harness([503, -1, 201]);
-    h.q.setSession(who);
-    await h.q.enqueue(photo('a'));
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('a'), payload('a'));
     await h.q.kick();
     expect(await remaining()).toEqual(['a:queued:1']);
     await h.q.kick();                      // not due yet: no new attempt
@@ -68,9 +74,9 @@ describe('upload queue', () => {
 
   it('parks refused uploads for a person to retry or discard, without blocking others', async () => {
     const h = harness([409, 201, 201]);
-    h.q.setSession(who);
-    await h.q.enqueue(photo('a'));
-    await h.q.enqueue(photo('b'));
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('a'), payload('a'));
+    await h.q.enqueue(item('b'), payload('b'));
     await h.q.kick();
     expect(await remaining()).toEqual(['a:failed:1']);
     await h.q.retry('a');
@@ -80,29 +86,77 @@ describe('upload queue', () => {
 
   it('pauses when signed out and resumes after sign-in', async () => {
     const h = harness([401, 201]);
-    h.q.setSession(who);
-    await h.q.enqueue(photo('a'));
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('a'), payload('a'));
     await h.q.kick();
     expect(await remaining()).toEqual(['a:queued:0']);
-    h.q.setSession(who);
+    await signIn(h.q, who, KEY1);
     await h.q.kick();
     expect(await remaining()).toEqual([]);
   });
 
-  it('only sends the signed-in person\'s photos for their current company', async () => {
+  it('only lists and sends the signed-in person\'s captures', async () => {
     const h = harness([]);
-    h.q.setSession(who);
-    await (await db()).put('outbox', { ...photo('other', { userId: 'u2' }), status: 'queued', attempts: 0, nextAttemptAt: 0, lastError: null });
-    await h.q.enqueue(photo('mine'));
+    h.setOnline(false);
+    await signIn(h.q, other, KEY2);
+    await h.q.enqueue(item('theirs'), payload('theirs'));
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('mine'), payload('mine'));
+    expect((await h.q.list()).map((x) => x.id)).toEqual(['mine']);
+    expect(await h.q.thumb('theirs')).toBeNull();
+    h.setOnline(true);
     await h.q.kick();
     expect(h.calls).toEqual(['mine']);
-    expect(await remaining()).toEqual(['other:queued:0']);
+    expect(await remaining()).toEqual(['theirs:queued:0']);
+  });
+
+  it('keeps captures encrypted on the device and unreadable after sign-out', async () => {
+    const h = harness([]);
+    h.setOnline(false);
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('a'), payload('a'));
+    const stored = (await (await db()).get('outbox', 'a'))!;
+    const text = new TextDecoder('latin1').decode(new Uint8Array(stored.sealed.data));
+    expect(text).not.toContain('ORIGINAL-a');
+    expect(text).not.toContain('Secret caption');
+    expect(JSON.stringify(stored)).not.toContain('Secret caption');
+
+    // Sign out, then someone else signs in on the same phone.
+    await lock(who.userId, who.companyId); h.q.setSession(null);
+    await signIn(h.q, other, KEY2);
+    expect(await getKey(who.userId, who.companyId)).toBeNull();
+    expect(await h.q.list()).toEqual([]);
+    h.setOnline(true); await h.q.kick();
+    expect(h.calls).toEqual([]);                 // never sent under someone else's account
+
+    // The owner signs back in: their capture unlocks and uploads intact.
+    await signIn(h.q, who, KEY1);
+    expect(await getKey(other.userId, other.companyId)).toBeNull(); // the other person's key is gone
+    await h.q.kick();
+    expect(h.calls).toEqual(['a']);
+    expect(await h.got.a!.original.text()).toBe('ORIGINAL-a');
+    expect(h.got.a!.meta.caption).toBe('Secret caption a');
+  });
+
+  it('records uploaded captures so people can see they arrived', async () => {
+    const h = harness([]);
+    await signIn(h.q, who, KEY1);
+    await h.q.enqueue(item('a'), payload('a'));
+    await h.q.kick();
+    expect((await h.q.recent()).map((r) => r.id)).toEqual(['a']);
+    await signIn(h.q, other, KEY2);
+    expect(await h.q.recent()).toEqual([]);
   });
 
   it('re-queues an upload that was cut off when the app closed', async () => {
-    await (await db()).put('outbox', { ...photo('a'), status: 'uploading', attempts: 0, nextAttemptAt: 0, lastError: null });
+    const h0 = harness([]);
+    h0.setOnline(false);
+    await signIn(h0.q, who, KEY1);
+    await h0.q.enqueue(item('a'), payload('a'));
+    const d = await db();
+    await d.put('outbox', { ...(await d.get('outbox', 'a'))!, status: 'uploading' });
     const h = harness([]);
-    h.q.setSession(who);
+    await signIn(h.q, who, KEY1);
     await new Promise((r) => setTimeout(r, 20));
     await h.q.kick();
     expect(h.calls).toEqual(['a']);

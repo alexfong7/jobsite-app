@@ -1,4 +1,5 @@
-import { db, type OutboxPhoto } from './db';
+import { db, type CapturePayload, type OutboxItem, type RecentUpload } from './db';
+import { getKey, seal, unseal } from './vault';
 
 /*
  * The upload queue. Photos are saved to this device first, then sent one at a time whenever
@@ -22,9 +23,16 @@ export function classify(status: number): Outcome {
 
 export const backoffMs = (attempts: number) => Math.min(5 * 60_000, 2_000 * 2 ** Math.max(0, attempts - 1));
 
-export interface QueueState { waiting: number; uploading: boolean; failed: number; paused: 'offline' | 'signed-out' | null; items: OutboxPhoto[] }
+export interface QueueState {
+  waiting: number; uploading: boolean; failed: number;
+  paused: 'offline' | 'signed-out' | null;
+  items: OutboxItem[];
+  /** Captures confirmed by the server in the last 7 days (no content kept, just the fact). */
+  recent: RecentUpload[];
+}
 
-type Uploader = (item: OutboxPhoto) => Promise<{ status: number; message?: string }>;
+export type Uploader = (item: OutboxItem, payload: CapturePayload) => Promise<{ status: number; message?: string }>;
+const RECENT_KEEP = 25, RECENT_DAYS = 7;
 
 export class UploadQueue {
   private listeners = new Set<(s: QueueState) => void>();
@@ -37,11 +45,12 @@ export class UploadQueue {
 
   constructor(private upload: Uploader, private now = () => Date.now(), private isOnline = () => navigator.onLine) {}
 
-  /** Only the signed-in person's own captures for their current company are sent. */
+  /** Only the signed-in person's own captures for their current company are listed, opened or sent. */
   setSession(who: { userId: string; companyId: string } | null) {
     this.who = who;
     if (who && this.paused === 'signed-out') this.paused = null;
     this.ready = this.recover();
+    void this.emit();
     void this.kick();
   }
 
@@ -51,24 +60,56 @@ export class UploadQueue {
     return () => { this.listeners.delete(fn); };
   }
 
-  async enqueue(item: Omit<OutboxPhoto, 'status' | 'attempts' | 'nextAttemptAt' | 'lastError'>) {
-    await (await db()).put('outbox', { ...item, status: 'queued', attempts: 0, nextAttemptAt: 0, lastError: null });
+  /** Encrypt and save a capture on this device, then try to send it. Works with no signal. */
+  async enqueue(item: Pick<OutboxItem, 'id' | 'kind' | 'projectId' | 'createdAt' | 'bytes'>, payload: CapturePayload) {
+    if (!this.who) throw new Error('Sign in to save photos');
+    const key = await getKey(this.who.userId, this.who.companyId);
+    if (!key) throw new Error('This device is not unlocked for your account. Sign in again.');
+    const sealed = await seal(key, payload);
+    await (await db()).put('outbox', { ...item, ...this.who, sealed, status: 'queued', attempts: 0, nextAttemptAt: 0, lastError: null });
     void this.emit();
     void this.kick();
   }
 
   async retry(id: string) {
     const d = await db(); const it = await d.get('outbox', id);
-    if (it) await d.put('outbox', { ...it, status: 'queued', nextAttemptAt: 0, lastError: null });
+    if (it && this.mine(it)) await d.put('outbox', { ...it, status: 'queued', nextAttemptAt: 0, lastError: null });
     void this.kick();
   }
 
-  async discard(id: string) { await (await db()).delete('outbox', id); void this.emit(); }
+  async discard(id: string) {
+    const d = await db(); const it = await d.get('outbox', id);
+    if (it && this.mine(it)) await d.delete('outbox', id);
+    void this.emit();
+  }
+
+  /** Decrypted thumbnail of a waiting capture, for the signed-in owner only. */
+  async thumb(id: string): Promise<Blob | null> {
+    if (!this.who) return null;
+    const it = await (await db()).get('outbox', id);
+    const key = await getKey(this.who.userId, this.who.companyId);
+    if (!it || !key || !this.mine(it)) return null;
+    try { return (await unseal(key, it.sealed)).thumb; } catch { return null; }
+  }
+
+  private mine(x: { userId: string; companyId: string }) {
+    return !!this.who && x.userId === this.who.userId && x.companyId === this.who.companyId;
+  }
 
   async list(projectId?: string) {
+    if (!this.who) return [];
     const d = await db();
     const all = projectId ? await d.getAllFromIndex('outbox', 'byProject', projectId) : await d.getAllFromIndex('outbox', 'byCreated');
-    return all.filter((x) => !this.who || (x.userId === this.who.userId && x.companyId === this.who.companyId));
+    return all.filter((x) => this.mine(x));
+  }
+
+  async recent() {
+    if (!this.who) return [];
+    const d = await db();
+    const cutoff = this.now() - RECENT_DAYS * 864e5;
+    const all = (await d.getAllFromIndex('recent', 'byTime')).reverse();
+    for (const r of all) if (r.uploadedAt < cutoff) await d.delete('recent', r.id);
+    return all.filter((r) => r.uploadedAt >= cutoff && this.mine(r)).slice(0, RECENT_KEEP);
   }
 
   /** An upload cut off by closing the app is simply queued again. */
@@ -94,18 +135,28 @@ export class UploadQueue {
     if (!this.isOnline()) { this.paused = 'offline'; void this.emit(); return; }
     if (this.paused === 'offline') this.paused = null;
     if (this.paused) return;
+    const key = await getKey(this.who.userId, this.who.companyId);
+    if (!key) return;
     try {
       for (;;) {
         const due = (await this.list()).filter((x) => x.status === 'queued' && x.nextAttemptAt <= this.now());
         const it = due[0];
         if (!it) break;
         const d = await db();
+        let payload: CapturePayload;
+        try { payload = await unseal(key, it.sealed); }
+        catch {
+          await d.put('outbox', { ...it, status: 'failed', lastError: 'Could not unlock this capture on this device.' });
+          continue;
+        }
         await d.put('outbox', { ...it, status: 'uploading' }); void this.emit();
         let res: { status: number; message?: string };
-        try { res = await this.upload(it); } catch { res = { status: 0, message: 'No connection' }; }
+        try { res = await this.upload(it, payload); } catch { res = { status: 0, message: 'No connection' }; }
         const outcome = classify(res.status);
-        if (outcome === 'done') { await d.delete('outbox', it.id); }
-        else if (outcome === 'retry') {
+        if (outcome === 'done') {
+          await d.delete('outbox', it.id);
+          await d.put('recent', { id: it.id, kind: it.kind, userId: it.userId, companyId: it.companyId, projectId: it.projectId, uploadedAt: this.now() });
+        } else if (outcome === 'retry') {
           const attempts = it.attempts + 1;
           await d.put('outbox', { ...it, status: 'queued', attempts, nextAttemptAt: this.now() + backoffMs(attempts), lastError: res.message || `Will retry (${res.status || 'offline'})` });
           if (res.status === 0) { this.paused = this.isOnline() ? null : 'offline'; break; }
@@ -138,7 +189,7 @@ export class UploadQueue {
       waiting: items.filter((x) => x.status !== 'failed').length,
       uploading: items.some((x) => x.status === 'uploading'),
       failed: items.filter((x) => x.status === 'failed').length,
-      paused: this.paused, items,
+      paused: this.paused, items, recent: await this.recent(),
     };
     for (const l of this.listeners) l(s);
   }

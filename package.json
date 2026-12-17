@@ -2,10 +2,15 @@
   "name": "jobsite-app",
   "private": true,
   "version": "0.1.0",
-  "description": "Construction field app for small contractors (working name). Milestone 2: accounts, projects, offline photo capture.",
+  "description": "Construction field app for small contractors (working name). Milestone 3: receipts, incoming invoices, schedule, documents.",
   "type": "module",
-  "workspaces": ["packages/*", "apps/*"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "db:start": "bash scripts/db.sh start",
     "db:stop": "bash scripts/db.sh stop",
@@ -14,6 +19,7 @@
     "seed": "npm run seed -w apps/api",
     "dev:api": "npm run dev -w apps/api",
     "dev:web": "npm run dev -w apps/web",
+    "dev:device": "bash scripts/device.sh",
     "build": "npm run build -w apps/web && npm run typecheck",
     "typecheck": "tsc -p packages/shared && tsc -p apps/api && tsc -p apps/web",
     "test": "npm run test -w apps/api && npm run test -w apps/web",

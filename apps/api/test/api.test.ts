@@ -149,11 +149,11 @@ describe('photos', () => {
     const p = await newProject(app, cookie);
     const { image } = await uploadPhoto(app, cookie, p.id, { image: fakeJpeg(5000) });
     const photo = (await api(app, cookie).get(`/api/projects/${p.id}/photos`)).json().photos[0];
-    const ok = await app.inject({ method: 'GET', url: photo.url });
+    const ok = await app.inject({ method: 'GET', url: photo.originalUrl });
     expect(ok.statusCode).toBe(200);
     expect(ok.rawPayload.equals(image)).toBe(true);
-    expect((await app.inject({ method: 'GET', url: photo.url.replace(/s=[^&]+/, 's=forged') })).statusCode).toBe(403);
-    expect((await app.inject({ method: 'GET', url: photo.url.replace(/e=\d+/, 'e=1') })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: photo.originalUrl.replace(/s=[^&]+/, 's=forged') })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: photo.originalUrl.replace(/e=\d+/, 'e=1') })).statusCode).toBe(403);
   });
 
   it('searches captions and filters by tag', async () => {

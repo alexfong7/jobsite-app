@@ -1,0 +1,48 @@
+# Testing on real iPhones and Android phones
+
+Pilot approval needs the offline photo and receipt flow checked on real devices. This cannot be done in the
+development container, so it is a checklist for a person with the phones. Everything stays on your local
+network: self-signed HTTPS, the local database and fictional demo data. Nothing is published.
+
+## Set up (about 10 minutes)
+
+1. On a computer on the same Wi-Fi as the phones: `npm run db:start && npm run seed`, then `npm run dev:device`.
+   It prints an address like `https://192.168.1.20:5173`.
+2. On each phone, open that address. The browser warns about the certificate, because it is self-signed.
+   - iPhone (Safari): **Show Details → visit this website**.
+   - Android (Chrome): **Advanced → Proceed**.
+3. Sign in as `mateo@ridgeline.example` / `demo-password-123` (Field). Use `kim@ridgeline.example` on a computer to review.
+
+Limits of this setup: with a self-signed certificate, iPhones may refuse to install the app to the home screen
+and may not keep the offline app shell. Capture, the encrypted outbox and upload can still be tested in the
+browser tab. A trusted test certificate (or a hosted test copy) is needed to test the installed app; that needs approval.
+
+## Checklist (fill in for each phone)
+
+Record: phone model, OS version, browser, date, tester.
+
+| # | Step | Expected | iPhone | Android |
+|---|---|---|---|---|
+| 1 | Open a project, tap **Add photos**, take a photo with the camera | Camera opens; save shows "Uploading…", badge returns to "All uploaded" | | |
+| 2 | Pick 5 photos from the library at once | All 5 appear; none duplicated | | |
+| 3 | Turn on airplane mode, take 3 photos | "Saved on this phone"; badge shows "3 pending"; thumbnails show "Pending" | | |
+| 4 | Still offline, capture a receipt from **Capture → Receipt** | Badge shows "4 pending" | | |
+| 5 | Switch to another app for 1 minute, come back | Items are still pending | | |
+| 6 | Turn airplane mode off with the app open | Each item goes Uploading → Uploaded within a minute; badge "All uploaded" | | |
+| 7 | On the computer (Kim), open the project and Receipts | Photos and the receipt are there, once each; "Original" download is full size | | |
+| 8 | Offline: take 2 photos, then fully close the browser/app; reopen with signal | The 2 photos upload after sign-in; none lost, none doubled | | |
+| 9 | Offline: take 1 photo, **More → Sign out → Sign out anyway**. Sign in as `jordan@ridgeline.example` with signal | Jordan sees no pending items and the photo does not upload under Jordan | | |
+| 10 | Sign out, sign back in as Mateo | The photo uploads under Mateo | | |
+| 11 | Weak signal (walk to edge of Wi-Fi or use slow network setting) take 3 photos | Some may show "Failed" then retry by themselves, or offer Retry; never duplicated | | |
+| 12 | Take a photo, lock the phone straight away, wait 2 minutes, unlock | iPhone: upload resumes only once the app is in front (known limit). Android: note what happens | | |
+| 13 | Rotate the phone; take a portrait and a landscape photo | Both show the right way up in preview and on the computer | | |
+| 14 | HEIC (iPhone "High Efficiency" camera setting) | Upload works; the original is kept as HEIC, the preview is JPEG | | |
+
+Report anything unexpected with a screenshot of the badge's detail panel (tap the badge).
+
+## Known limit to evaluate later: iPhone background upload
+
+Web apps on iPhone cannot upload in the background. If someone takes photos and locks the phone or switches apps,
+uploads pause until the app is opened again. Nothing is lost: captures stay in the encrypted outbox. Options for later:
+a small native wrapper (Capacitor or similar) using iOS background transfer, or a reminder when someone leaves with
+items pending. No decision is needed for milestone 3; step 12 above measures how much it matters in practice.

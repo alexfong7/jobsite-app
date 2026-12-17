@@ -24,6 +24,13 @@ export async function getProject(tx: Tx, id: string) {
   return toProject(r);
 }
 
+/** A project this person may see. Archived projects are hidden from roles without that permission. */
+export async function visibleProject(tx: Tx, a: { perms: ReadonlySet<string> }, id: string) {
+  const p = await getProject(tx, id);
+  if (p.status === 'archived' && !a.perms.has('project.view.archived')) throw notFound('Project not found');
+  return p;
+}
+
 export function projectRoutes(app: FastifyInstance, db: Db) {
   app.get('/api/projects', async (req) => {
     const a = requirePerm(req, 'project.view');
@@ -33,7 +40,7 @@ export function projectRoutes(app: FastifyInstance, db: Db) {
       if (q.status === 'current') where.push(`p.status <> 'archived'`);
       else if (q.status !== 'all') { args.push(q.status); where.push(`p.status = $${args.length}`); }
       // Field staff see only current work.
-      if (a.role === 'field') where.push(`p.status <> 'archived'`);
+      if (!a.perms.has('project.view.archived')) where.push(`p.status <> 'archived'`);
       if (q.q) { args.push(`%${q.q.replace(/[%_\\]/g, (c) => '\\' + c)}%`); where.push(`(p.name ILIKE $${args.length} OR p.client ILIKE $${args.length} OR p.address ILIKE $${args.length})`); }
       const rows = (await tx.query(`${SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY p.status = 'archived', p.updated_at DESC`, args)).rows;
       return { projects: rows.map(toProject) };
@@ -45,7 +52,7 @@ export function projectRoutes(app: FastifyInstance, db: Db) {
     const id = uuidParam((req.params as any).id);
     return withTx(db, a, async (tx) => {
       const p = await getProject(tx, id);
-      if (a.role === 'field' && p.status === 'archived') throw notFound('Project not found');
+      if (p.status === 'archived' && !a.perms.has('project.view.archived')) throw notFound('Project not found');
       return { project: p };
     });
   });

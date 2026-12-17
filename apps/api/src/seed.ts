@@ -61,6 +61,45 @@ function scene(seed: number, w: number, h: number) {
   });
 }
 
+/** A receipt-like picture: white slip, grey text lines, a bold total line. Clearly generated. */
+function receiptImage(seed: number, w = 600, h = 1000) {
+  const lines = 10 + (seed % 6);
+  return png(w, h, (x, y) => {
+    const bg: RGB = [70 + (seed * 13) % 40, 64, 58];
+    const left = w * 0.12, right = w * 0.88;
+    if (x < left || x > right || y < h * 0.04 || y > h * 0.96) return bg;
+    const row = Math.floor((y - h * 0.1) / (h * 0.05));
+    const inRow = ((y - h * 0.1) % (h * 0.05)) < h * 0.018;
+    const len = 0.35 + ((row * 37 + seed * 11) % 50) / 100;
+    if (row === 0 && inRow && x < left + (right - left) * 0.6) return [40, 40, 40];
+    if (row > 1 && row < lines && inRow && x < left + (right - left) * len) return [140, 140, 140];
+    if (row > 1 && row < lines && inRow && x > right - (right - left) * 0.18) return [120, 120, 120];
+    if (row === lines + 1 && inRow) return [30, 30, 30];
+    return [250, 249, 246];
+  });
+}
+
+/** Minimal one-page PDF with a few lines of text, marked as fictional. */
+function pdf(title: string, lines: string[]) {
+  const esc = (t: string) => t.replace(/[\\()]/g, (c) => '\\' + c);
+  const text = ['BT', '/F1 22 Tf', '72 740 Td', `(${esc(title)}) Tj`, '/F1 11 Tf', '0 -28 Td',
+    ...lines.flatMap((l) => [`(${esc(l)}) Tj`, '0 -16 Td']), '0 -24 Td', '(FICTIONAL DEMO DOCUMENT - not a real plan, permit or contract.) Tj', 'ET'].join('\n');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let out = '%PDF-1.4\n';
+  const offs: number[] = [];
+  objs.forEach((o, i) => { offs.push(Buffer.byteLength(out)); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
 // ---------- the demo ----------
 const daysAgo = (d: number, hour = 9) => { const t = new Date(); t.setDate(t.getDate() - d); t.setHours(hour, 15 + d % 40, 0, 0); return t; };
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);
@@ -106,19 +145,34 @@ async function main() {
     return sid(res);
   }
   let seed = 0;
-  async function photo(cookie: string, projectId: string, tag: string, caption: string, takenAt: Date) {
-    const image = scene(seed, 1200, 900), thumb = scene(seed++, 320, 240);
-    const meta = { caption, tag, takenAt: takenAt.toISOString(), sha256: createHash('sha256').update(image).digest('hex'), width: 1200, height: 900 };
+  async function putFiles(cookie: string, url: string, meta: object, files: Record<string, Buffer>) {
     const b = '----seed' + randomBytes(8).toString('hex');
     const body = Buffer.concat([
       Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${JSON.stringify(meta)}\r\n`),
-      Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="image"; filename="image.png"\r\nContent-Type: image/png\r\n\r\n`), image, Buffer.from('\r\n'),
-      Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="thumb"; filename="thumb.png"\r\nContent-Type: image/png\r\n\r\n`), thumb, Buffer.from('\r\n'),
+      ...Object.entries(files).flatMap(([name, buf]) => [Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="${name}"; filename="${name}"\r\n\r\n`), buf, Buffer.from('\r\n')]),
       Buffer.from(`--${b}--\r\n`),
     ]);
-    const res = await app.inject({ method: 'PUT', url: `/api/projects/${projectId}/photos/${randomUUID()}`, headers: { ...H, ...origin, cookie, 'content-type': `multipart/form-data; boundary=${b}` }, payload: body });
-    if (res.statusCode !== 201) throw new Error(`photo ${res.statusCode} ${res.body}`);
+    const res = await app.inject({ method: 'PUT', url, headers: { ...H, ...origin, cookie, 'content-type': `multipart/form-data; boundary=${b}` }, payload: body });
+    if (res.statusCode !== 201 && res.statusCode !== 200) throw new Error(`PUT ${url} ${res.statusCode} ${res.body}`);
+    return res.json();
   }
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  async function photo(cookie: string, projectId: string, tag: string, caption: string, takenAt: Date) {
+    // Original kept as-is, plus a preview and a thumbnail, exactly like the phone sends.
+    const image = scene(seed, 1600, 1200), preview = scene(seed, 1200, 900), thumb = scene(seed++, 320, 240);
+    const meta = { caption, tag, takenAt: takenAt.toISOString(), sha256: sha(image), width: 1600, height: 1200 };
+    await putFiles(cookie, `/api/projects/${projectId}/photos/${randomUUID()}`, meta, { image, preview, thumb });
+  }
+  let rseed = 0;
+  async function receipt(cookie: string, meta: Record<string, unknown>) {
+    const image = receiptImage(rseed), preview = receiptImage(rseed, 480, 800), thumb = receiptImage(rseed++, 120, 200);
+    return (await putFiles(cookie, `/api/receipts/${randomUUID()}`, { ...meta, sha256: sha(image) }, { image, preview, thumb })).receipt;
+  }
+  async function doc(cookie: string, projectId: string, title: string, category: string, lines: string[]) {
+    const file = pdf(title, lines);
+    await putFiles(cookie, `/api/projects/${projectId}/documents/${randomUUID()}`, { title, category, fileName: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`, sha256: sha(file) }, { file });
+  }
+  const ids: Record<string, string> = {};
 
   // Company 1: a small general contractor with all three roles.
   const jordan = await signup('Ridgeline Builders', 'general_contractor', 'Jordan Reyes', 'jordan@ridgeline.example');
@@ -134,13 +188,74 @@ async function main() {
       d = Math.max(0, d - Math.ceil(Math.max(p.start, 1) / (p.photos.length + 1)));
       await photo(i % 2 ? kim : mateo, project.id, tag, caption, daysAgo(d, 8 + i));
     }
-    if ('archive' in p && p.archive) await call(jordan, 'POST', `/api/projects/${project.id}/archive`);
+    ids[p.name] = project.id; // Cedar Lane is archived further down, after its receipts are in
   }
+
+  const me = async (cookie: string) => (await call(cookie, 'GET', '/api/me')).user.id as string;
+  const mateoId = await me(mateo), kimId = await me(kim);
+  const alder = ids['Alder Street ADU']!, marsh = ids['Marsh Kitchen Remodel']!, oak = ids['Oakview Primary Bath']!, hill = ids['Hillcrest Addition']!, cedar = ids['Cedar Lane Garage Conversion']!;
+
+  // Receipts: some captured in the field and waiting for review, some already reviewed by the office.
+  const rc = [
+    [mateo, alder, 'Valley Lumber', 1843_70, 'Materials', 3, true], [mateo, alder, 'Northside Fasteners', 212_45, 'Materials', 9, true],
+    [mateo, marsh, 'Hillside Plumbing Supply', 389_12, 'Materials', 4, false], [mateo, oak, 'Tile Depot', 1260_00, 'Materials', 2, false],
+    [kim, null, 'City Permit Office', 450_00, 'Permits & fees', 12, true], [mateo, alder, 'Quick Fuel', 86_30, 'Fuel', 1, false],
+    [mateo, oak, 'Valley Equipment Rental', 295_00, 'Equipment rental', 6, true], [mateo, marsh, '', null, 'Materials', 0, false],
+    [kim, cedar, 'County Transfer Station', 140_00, 'Disposal', 40, true],
+  ] as const;
+  for (const [who, pid, vendor, cents, category, ago, reviewed] of rc) {
+    const r = await receipt(who, { projectId: pid, vendor, amountCents: cents, category, receiptDate: isoDate(daysAgo(ago)), paymentMethod: who === kim ? 'Company account' : 'Company card' });
+    if (reviewed) await call(kim, 'PATCH', `/api/receipts/${r.id}`, { status: 'reviewed', version: r.version });
+  }
+  await call(jordan, 'POST', `/api/projects/${cedar}/archive`);
+
+  // Incoming invoices from suppliers and subcontractors.
+  const due = (d: number) => isoDate(daysAgo(-d));
+  const inv = [
+    ['Summit Drywall', 'SD-1042', alder, 6400_00, -25, -5, 'approved'], ['Valley Lumber', 'VL-88213', alder, 4212_18, -20, 10, 'received'],
+    ['Hillside Plumbing Supply', 'HPS-5531', marsh, 1890_40, -12, 18, 'received'], ['Brightline Electric', 'BE-0207', marsh, 3150_00, -30, -2, 'disputed'],
+    ['Tile Depot', 'TD-4410', oak, 2280_00, -40, -10, 'paid'], ['Valley Equipment Rental', 'VER-771', oak, 590_00, -8, 4, 'received'],
+  ] as const;
+  for (const [vendor, num, pid, cents, issued, dueIn, status] of inv) {
+    const id = randomUUID();
+    const { invoice } = await call(kim, 'POST', '/api/invoices', { id, vendor, invoiceNumber: num, projectId: pid, amountCents: cents, invoiceDate: isoDate(daysAgo(-issued)), dueDate: due(dueIn) });
+    const file = pdf(`Invoice ${num}`, [`From: ${vendor} (fictional)`, 'To: Ridgeline Builders (fictional)', `Amount: $${(cents / 100).toFixed(2)}`]);
+    await putFiles(kim, `/api/invoices/${id}/file`, { fileName: `${num}.pdf`, sha256: sha(file) }, { file });
+    let v = invoice.version + 1;
+    if (status === 'paid') { await call(kim, 'PATCH', `/api/invoices/${id}`, { status: 'approved', version: v++ }); }
+    if (status !== 'received') await call(kim, 'PATCH', `/api/invoices/${id}`, { status, version: v, ...(status === 'disputed' ? { notes: 'Billed for 3 days, crew on site 2 days. Asked for a revised invoice.' } : {}) });
+  }
+
+  // Schedule: last week, this week and the next three, so the month view and lookahead have content.
+  const sch = [
+    [alder, 'Roof sheathing', -6, -4, 'Framing crew', mateoId, 'done'], [alder, 'Rough electrical', -1, 2, 'Brightline Electric', null, 'in_progress'],
+    [alder, 'Rough plumbing', 1, 3, 'Hillside Plumbing', null, 'planned'], [alder, 'Framing inspection', 4, 4, 'City inspector', kimId, 'planned'],
+    [alder, 'Insulation', 7, 8, 'Warmline Insulation', null, 'planned'], [alder, 'Drywall hang', 9, 13, 'Summit Drywall', null, 'planned'],
+    [marsh, 'Cabinet delivery', 0, 0, 'Supplier', mateoId, 'planned'], [marsh, 'Cabinet install', 1, 4, 'Finish crew', mateoId, 'planned'],
+    [marsh, 'Countertop template', 6, 6, 'Stoneworks', null, 'planned'], [marsh, 'Countertop install', 14, 14, 'Stoneworks', null, 'planned'],
+    [oak, 'Tile floor', -2, 1, 'Tile crew', mateoId, 'in_progress'], [oak, 'Shower glass measure', 3, 3, 'Clearview Glass', null, 'planned'],
+    [oak, 'Fixtures and trim', 8, 10, 'Hillside Plumbing', null, 'planned'], [hill, 'Permit pickup', 5, 5, '', kimId, 'planned'],
+    [hill, 'Excavation', 16, 18, 'Groundworks', null, 'planned'],
+  ] as const;
+  for (const [pid, title, s0, s1, crew, who, status] of sch) {
+    await call(kim, 'POST', '/api/schedule', { id: randomUUID(), projectId: pid, title, startDate: isoDate(daysAgo(-s0)), endDate: isoDate(daysAgo(-s1)), crew, assigneeId: who, status });
+  }
+
+  // Project documents.
+  await doc(kim, alder, 'Permit set rev B', 'Permits', ['Building permit BP-0000 (fictional)', 'Detached ADU, 600 sq ft']);
+  await doc(kim, alder, 'Floor plan A1', 'Plans', ['Sheet A1 - floor plan', 'Scale 1/4" = 1\'-0"']);
+  await doc(kim, alder, 'Owner agreement', 'Contracts', ['Agreement between Dana Holloway and Ridgeline Builders (both fictional)']);
+  await doc(kim, marsh, 'Cabinet selections', 'Specs & selections', ['Shaker, painted white', 'Hardware: brushed brass']);
+  await doc(kim, oak, 'Tile layout', 'Plans', ['Floor: 12x24 porcelain, 1/3 offset', 'Shower: 3x12 vertical stack']);
 
   // Company 2: a subcontractor, to show that companies never see each other's data.
   const sam = await signup('Brightline Electric', 'subcontractor', 'Sam Okafor', 'sam@brightline.example');
   const { project: bp } = await call(sam, 'POST', '/api/projects', { id: randomUUID(), name: 'Pine Ridge Panel Upgrade', client: 'Morgan Lee', address: '12 Pine Ridge Way (fictional)', type: 'Repair / service', status: 'active', startDate: isoDate(daysAgo(5)) });
   await photo(sam, bp.id, 'Electrical', 'Old 100 A panel before swap', daysAgo(4));
+  // A specialty subcontractor runs its own company: its own jobs, schedule, receipts and bills.
+  await call(sam, 'POST', '/api/schedule', { id: randomUUID(), projectId: bp.id, title: 'Utility disconnect and panel swap', startDate: isoDate(daysAgo(-2)), endDate: isoDate(daysAgo(-2)), crew: 'Sam + apprentice' });
+  await receipt(sam, { projectId: bp.id, vendor: 'Pacific Electric Supply', amountCents: 1124_60, category: 'Materials', receiptDate: isoDate(daysAgo(3)) });
+  await call(sam, 'POST', '/api/invoices', { id: randomUUID(), vendor: 'Pacific Electric Supply', invoiceNumber: 'PES-30092', projectId: bp.id, amountCents: 2240_00, dueDate: isoDate(daysAgo(-20)) });
 
   await app.close();
   console.log(`

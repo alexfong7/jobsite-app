@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { Role } from '@jobsite/shared';
+import { resolvePermissions, type Role, type RoleOverrides } from '@jobsite/shared';
 import type { Db } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
 import type { AuthedContext } from '../lib/http.js';
@@ -51,13 +51,14 @@ export async function loadAuth(db: Db, token: string | undefined): Promise<Authe
        WHERE s.id = $1 AND s.expires_at > now() AND u.disabled_at IS NULL`, [id])).rows[0];
     if (!s) return null;
     await tx.query(`SELECT set_config('app.user_id', $1, true), set_config('app.company_id', $2, true)`, [s.user_id, s.company_id]);
-    const m = (await tx.query<{ role: Role }>(
-      `SELECT role FROM memberships WHERE company_id = $1 AND user_id = $2 AND removed_at IS NULL`, [s.company_id, s.user_id])).rows[0];
+    const m = (await tx.query<{ role: Role; role_permissions: RoleOverrides }>(
+      `SELECT m.role, c.role_permissions FROM memberships m JOIN companies c ON c.id = m.company_id
+       WHERE m.company_id = $1 AND m.user_id = $2 AND m.removed_at IS NULL`, [s.company_id, s.user_id])).rows[0];
     if (!m) return null;
     // Sliding expiry, written at most every 10 minutes to keep reads cheap.
     if (Date.now() - s.last_seen_at.getTime() > 600_000) {
       await tx.query(`UPDATE sessions SET last_seen_at = now(), expires_at = now() + interval '${SESSION_DAYS} days' WHERE id = $1`, [id]);
     }
-    return { userId: s.user_id, companyId: s.company_id, role: m.role, sessionId: id };
+    return { userId: s.user_id, companyId: s.company_id, role: m.role, perms: new Set(resolvePermissions(m.role, m.role_permissions)), sessionId: id };
   });
 }

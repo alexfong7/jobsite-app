@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { inviteSchema, memberRoleSchema } from '@jobsite/shared';
+import { DEFAULT_PERMISSIONS, inviteSchema, memberRoleSchema, PERMISSIONS, resolvePermissions, ROLES } from '@jobsite/shared';
+import type { RoleOverrides } from '@jobsite/shared';
 import type { AuditEntry } from '@jobsite/shared';
 import { z } from 'zod';
 import { newToken, sha256 } from '../auth/session.js';
@@ -88,6 +89,30 @@ export function memberRoutes(app: FastifyInstance, db: Db, publicOrigin: string)
     });
   });
 
+  /**
+   * Role permissions for this company: the defaults plus any adjustments. Only owners can change
+   * them. There is no screen for changing them yet; the API is here so it can be added without
+   * reworking anything (founder requirement: roles must be expandable and configurable).
+   */
+  app.get('/api/company/permissions', async (req) => {
+    const a = requirePerm(req, 'member.view');
+    return withTx(db, a, async (tx) => {
+      const o = (await tx.query('SELECT role_permissions FROM companies WHERE id = $1', [a.companyId])).rows[0].role_permissions as RoleOverrides;
+      return { permissions: PERMISSIONS, defaults: DEFAULT_PERMISSIONS, overrides: o, resolved: Object.fromEntries(ROLES.map((r) => [r, resolvePermissions(r, o)])) };
+    });
+  });
+
+  app.put('/api/company/permissions', async (req) => {
+    const a = requirePerm(req, 'company.settings');
+    const list = z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length).optional();
+    const entry = z.object({ grant: list, revoke: list }).strict();
+    const b = parse(z.object({ owner: entry.optional(), office: entry.optional(), field: entry.optional() }).strict(), req.body);
+    return withTx(db, a, async (tx) => {
+      await tx.query('UPDATE companies SET role_permissions = $1 WHERE id = $2', [b, a.companyId]);
+      return { overrides: b, resolved: Object.fromEntries(ROLES.map((r) => [r, resolvePermissions(r, b)])) };
+    });
+  });
+
   app.get('/api/audit', async (req) => {
     const a = requirePerm(req, 'audit.view');
     const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(100), entityId: z.string().max(64).optional() }), req.query);
@@ -103,7 +128,12 @@ export function memberRoutes(app: FastifyInstance, db: Db, publicOrigin: string)
 
 function summarise(r: Record<string, any>): AuditEntry {
   const after = r.after || {}, before = r.before || {};
-  const what: Record<string, string> = { projects: 'project', photos: 'photo', memberships: 'team member', invites: 'invite' };
+  const what: Record<string, string> = {
+    projects: 'project', photos: 'photo', memberships: 'team member', invites: 'invite',
+    receipts: 'receipt', invoices: 'invoice', schedule_items: 'schedule item', documents: 'document', companies: 'company settings',
+  };
+  const verb: Record<string, string> = { insert: 'Added', update: 'Edited', delete: 'Removed', restore: 'Restored', review: 'Reviewed', status: 'Updated' };
+  const money = (c: unknown) => (c == null ? '' : ` $${(Number(c) / 100).toFixed(2)}`);
   let summary = `${r.action} ${what[r.entity] || r.entity}`;
   if (r.entity === 'projects') {
     const name = after.name || before.name;
@@ -121,6 +151,19 @@ function summarise(r: Record<string, any>): AuditEntry {
     summary = r.action === 'insert' ? `Joined as ${after.role}` : after.removed_at && !before.removed_at ? 'Removed from team' : `Role changed from ${before.role} to ${after.role}`;
   } else if (r.entity === 'invites') {
     summary = r.action === 'insert' ? `Invited ${after.email} as ${after.role}` : after.accepted_at && !before.accepted_at ? `${after.email} accepted invite` : `Revoked invite for ${after.email}`;
+  }
+  else if (r.entity === 'receipts') {
+    const label = `${after.vendor ? `"${after.vendor}"` : 'receipt'}${money(after.amount_cents)}`;
+    summary = r.action === 'insert' ? `Added receipt ${label}` : r.action === 'review' ? `Reviewed receipt ${label}` : `${verb[r.action] || 'Edited'} receipt ${label}`;
+  } else if (r.entity === 'invoices') {
+    const label = `"${after.vendor}${after.invoice_number ? ' #' + after.invoice_number : ''}"${money(after.amount_cents)}`;
+    summary = r.action === 'status' ? `Invoice ${label}: ${before.status} → ${after.status}` : `${verb[r.action] || 'Edited'} invoice ${label}`;
+  } else if (r.entity === 'schedule_items') {
+    summary = `${verb[r.action] || 'Edited'} schedule item "${after.title}" (${after.start_date}${after.end_date !== after.start_date ? ' to ' + after.end_date : ''})`;
+  } else if (r.entity === 'documents') {
+    summary = `${verb[r.action] || 'Edited'} document "${after.title}"`;
+  } else if (r.entity === 'companies') {
+    summary = JSON.stringify(after.role_permissions) !== JSON.stringify(before.role_permissions) ? 'Changed role permissions' : 'Edited company settings';
   }
   return { id: Number(r.id), at: r.at.toISOString(), actor: r.actor_name ?? null, entity: r.entity, entityId: r.entity_id, action: r.action, summary };
 }

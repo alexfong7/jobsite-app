@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { acceptInviteSchema, loginSchema, signupSchema } from '@jobsite/shared';
 import { z } from 'zod';
@@ -7,7 +7,14 @@ import { withTx } from '../db/pool.js';
 import { conflict, HttpError, parse, requireAuth } from '../lib/http.js';
 import { burnPasswordCheck, createSession, destroySession, hashPassword, sha256, verifyPassword } from './session.js';
 
-export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean, authPerMinute = 10) {
+/**
+ * Key that locks a person's captures while they wait on a device. Derived, not stored, so the
+ * same person gets the same key back on any sign-in and can unlock what they left waiting.
+ */
+export const deviceKeyFor = (secret: string, userId: string, companyId: string) =>
+  createHmac('sha256', secret).update(`outbox:v1:${userId}:${companyId}`).digest('base64url');
+
+export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean, authPerMinute = 10, deviceKeySecret = '') {
   // Tight per-IP limit on sign-in endpoints to slow password guessing.
   const strict = { config: { rateLimit: { max: authPerMinute, timeWindow: '1 minute' } } };
 
@@ -55,7 +62,10 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
       const r = (await tx.query(
         `SELECT u.id, u.name, u.email, c.id AS cid, c.name AS cname, c.kind FROM users u, companies c WHERE u.id = $1 AND c.id = $2`,
         [a.userId, a.companyId])).rows[0];
-      return { user: { id: r.id, name: r.name, email: r.email }, company: { id: r.cid, name: r.cname, kind: r.kind }, role: a.role };
+      return {
+        user: { id: r.id, name: r.name, email: r.email }, company: { id: r.cid, name: r.cname, kind: r.kind }, role: a.role,
+        permissions: [...a.perms], deviceKey: deviceKeyFor(deviceKeySecret, a.userId, a.companyId),
+      };
     });
   });
 
