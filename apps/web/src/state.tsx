@@ -36,8 +36,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // A different person (or company) on this device: drop the previous person's cached lists.
       const prev = await cacheGet<Me>('me');
       if (prev && (prev.data.user.id !== m.user.id || prev.data.company.id !== m.company.id)) await cacheClear();
-      if (m.deviceKey) await unlock(m.user.id, m.company.id, m.deviceKey);
-      const { deviceKey: _k, ...safe } = m; // the key itself is never written to the cache
+      if (m.deviceKey) await unlock(m.user.id, m.company.id, { id: m.deviceKeyId ?? 'k1', key: m.deviceKey, previous: m.deviceKeysPrevious });
+      const { deviceKey: _k, deviceKeysPrevious: _p, ...safe } = m; // keys are never written to the cache
       setMe(m); await cacheSet('me', safe);
       queue.setSession({ userId: m.user.id, companyId: m.company.id });
     } catch (e) {

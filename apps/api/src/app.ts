@@ -17,6 +17,9 @@ import { documentRoutes } from './routes/documents.js';
 import { invoiceRoutes } from './routes/invoices.js';
 import { receiptRoutes } from './routes/receipts.js';
 import { scheduleRoutes } from './routes/schedule.js';
+import { exportRoutes } from './routes/export.js';
+import { inspectionRoutes } from './routes/inspections.js';
+import { planRoutes } from './routes/plan.js';
 import { createReceiptReader, type ReceiptReader } from './receipts/reader.js';
 import type { ObjectStore } from './storage/index.js';
 import { createStore } from './storage/index.js';
@@ -56,7 +59,7 @@ export async function buildApp(cfg: Config, deps: { db?: Db; store?: ObjectStore
     await db.query('SELECT 1');
     return { ok: true };
   });
-  authRoutes(app, db, cfg.env === 'production', cfg.env === 'test' ? 10_000 : 10, cfg.deviceKeySecret);
+  authRoutes(app, db, cfg.env === 'production', cfg.env === 'test' ? 10_000 : cfg.env === 'production' ? 10 : 30 /* local dev: room for the e2e sign-ups */, { id: cfg.deviceKeyId, secret: cfg.deviceKeySecret, previous: cfg.deviceKeysPrevious });
   projectRoutes(app, db);
   photoRoutes(app, db, store);
   fileRoutes(app, store);
@@ -64,6 +67,9 @@ export async function buildApp(cfg: Config, deps: { db?: Db; store?: ObjectStore
   invoiceRoutes(app, db, store);
   scheduleRoutes(app, db);
   documentRoutes(app, db, store);
+  inspectionRoutes(app, db, store);
+  planRoutes(app, db);
+  exportRoutes(app, db, store);
   memberRoutes(app, db, cfg.publicOrigin);
 
   app.addHook('onClose', async () => { if (!deps.db) await db.end(); });

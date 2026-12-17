@@ -108,6 +108,14 @@ function InvoiceForm({ invoice, projects, onClose, onSaved }: { invoice: Invoice
     catch (x) { setErr(x instanceof ApiError ? x.message : 'Could not update'); } finally { setBusy(false); }
   }
 
+  /** People who manage invoices can correct the date a bill was paid. */
+  async function setPaidDate(paidDate: string) {
+    if (!cur) return;
+    setBusy(true);
+    try { const r = await api.updateInvoice(id, { paidDate, version: cur.version }); setCur(r.invoice); toast(`Payment date set to ${fmtYmd(paidDate)}`); onSaved(); }
+    catch (x) { setErr(x instanceof ApiError ? x.message : 'Could not update'); } finally { setBusy(false); }
+  }
+
   async function remove() {
     try {
       await api.deleteInvoice(id); onSaved(); onClose();
@@ -127,7 +135,12 @@ function InvoiceForm({ invoice, projects, onClose, onSaved }: { invoice: Invoice
       {cur && (
         <div className="tools">
           <span className={`chip ${CHIP[cur.status]}`}>{LABEL[cur.status]}</span>
-          {cur.status === 'paid' && cur.paidDate && <span className="small mute">Paid {fmtYmd(cur.paidDate)}</span>}
+          {cur.status === 'paid' && (
+            <label className="small mute paid-on">Paid on
+              <input type="date" aria-label="Payment date" value={cur.paidDate ?? ''} max={new Date().toISOString().slice(0, 10)} disabled={busy}
+                onChange={(e) => e.target.value && void setPaidDate(e.target.value)} />
+            </label>
+          )}
           <span className="grow" />
           {(next[cur.status] ?? []).map(([s, l]) => <button key={s} className={`btn sm ${s === 'paid' ? 'pri' : ''}`} disabled={busy} onClick={() => void setStatus(s)}>{l}</button>)}
         </div>

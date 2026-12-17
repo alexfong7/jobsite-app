@@ -1,3 +1,4 @@
+import { assertSeatAvailable } from '../lib/plan.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { acceptInviteSchema, loginSchema, signupSchema } from '@jobsite/shared';
@@ -14,7 +15,9 @@ import { burnPasswordCheck, createSession, destroySession, hashPassword, sha256,
 export const deviceKeyFor = (secret: string, userId: string, companyId: string) =>
   createHmac('sha256', secret).update(`outbox:v1:${userId}:${companyId}`).digest('base64url');
 
-export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean, authPerMinute = 10, deviceKeySecret = '') {
+export interface DeviceKeys { id: string; secret: string; previous: { id: string; secret: string }[] }
+
+export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean, authPerMinute = 10, keys: DeviceKeys = { id: 'k1', secret: '', previous: [] }) {
   // Tight per-IP limit on sign-in endpoints to slow password guessing.
   const strict = { config: { rateLimit: { max: authPerMinute, timeWindow: '1 minute' } } };
 
@@ -25,7 +28,9 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
     try {
       await withTx(db, { userId, companyId }, async (tx) => {
         await tx.query('INSERT INTO users(id, email, name, password_hash) VALUES ($1,$2,$3,$4)', [userId, b.email, b.name, pw]);
-        await tx.query('INSERT INTO companies(id, name, kind) VALUES ($1,$2,$3)', [companyId, b.companyName, b.companyKind]);
+        const plan = b.plan ?? 'team';
+        if (!(await tx.query('SELECT 1 FROM plans WHERE id = $1 AND active', [plan])).rowCount) throw new HttpError(400, 'Choose one of the listed plans', 'invalid');
+        await tx.query('INSERT INTO companies(id, name, kind, plan_id) VALUES ($1,$2,$3,$4)', [companyId, b.companyName, b.companyKind, plan]);
         await tx.query(`INSERT INTO memberships(company_id, user_id, role) VALUES ($1,$2,'owner')`, [companyId, userId]);
       });
     } catch (e) {
@@ -64,7 +69,9 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
         [a.userId, a.companyId])).rows[0];
       return {
         user: { id: r.id, name: r.name, email: r.email }, company: { id: r.cid, name: r.cname, kind: r.kind }, role: a.role,
-        permissions: [...a.perms], deviceKey: deviceKeyFor(deviceKeySecret, a.userId, a.companyId),
+        permissions: [...a.perms],
+        deviceKey: deviceKeyFor(keys.secret, a.userId, a.companyId), deviceKeyId: keys.id,
+        deviceKeysPrevious: keys.previous.map((k) => ({ id: k.id, key: deviceKeyFor(k.secret, a.userId, a.companyId) })),
       };
     });
   });
@@ -99,6 +106,7 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
     }
     const uid = user.id, ph = user.password_hash;
     await withTx(db, { userId: uid, companyId: inv.company_id, inviteTokenHash: h }, async (tx) => {
+      await assertSeatAvailable(tx, false);
       await tx.query('INSERT INTO users(id, email, name, password_hash) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING', [uid, inv.email, b.name, ph]);
       await tx.query(`INSERT INTO memberships(company_id, user_id, role) VALUES ($1,$2,$3)
         ON CONFLICT (company_id, user_id) DO UPDATE SET role = EXCLUDED.role, removed_at = NULL`, [inv.company_id, uid, inv.role]);

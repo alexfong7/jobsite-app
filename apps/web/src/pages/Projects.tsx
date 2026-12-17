@@ -1,12 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { type ReactNode, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { companyTerms, PROJECT_TYPES, type Project } from '@jobsite/shared';
+import { BRAND, companyTerms, PROJECT_TYPES, type Project } from '@jobsite/shared';
 import { api, ApiError } from '../api';
 import { CaptureButton } from '../components/Capture';
 import { addDays, Empty, Field, fmtDay, fmtWhen, Icon, Modal, money, today } from '../components/ui';
 import { useApp, useCached, useQueue } from '../state';
 
-const COLORS = ['#f2600c', '#2563eb', '#0d9488', '#8b5cf6', '#db2777', '#ca8a04', '#0891b2', '#16a34a'];
+const COLORS = [BRAND.colors.accent, '#2563eb', '#0d9488', '#8b5cf6', '#db2777', '#ca8a04', '#0891b2', '#16a34a'];
 export const colorFor = (id: string) => COLORS[parseInt(id.slice(0, 2), 16) % COLORS.length]!;
 const STATUS: Record<Project['status'], [string, string]> = { active: ['Active', 'c-ok'], pre: ['Pre-construction', 'c-sub'], archived: ['Archived', 'c-n'] };
 
@@ -100,7 +100,24 @@ export function Home() {
   const { data, stale } = useCached('projects:current:', () => api.projects('current'), []);
   const queue = useQueue();
   const projects = data?.projects ?? [];
-  const week = useCached('home:week', () => can('schedule.view') ? api.schedule({ from: today(), to: addDays(today(), 6) }) : Promise.resolve({ items: [] }), [me?.user.id]).data?.items ?? [];
+  const weekData = useCached('home:week', () => can('schedule.view') ? api.schedule({ from: today(), to: addDays(today(), 6) }) : Promise.resolve({ items: [], inspections: [] }), [me?.user.id]).data;
+  const week = weekData?.items ?? [];
+  const weekInspections = weekData?.inspections ?? [];
+  type Row = { key: string; date: string; node: ReactNode };
+  const rows: Row[] = [
+    ...week.map((it) => ({ key: it.id, date: it.startDate < today() ? today() : it.startDate, node: (
+      <Link key={it.id} to="/schedule" className="row rec">
+        <span className="dot" style={{ background: colorFor(it.projectId) }} />
+        <span className="grow"><span className="t">{it.title}</span><span className="small mute">{it.projectName} · {it.startDate <= today() ? 'today' : fmtDay(it.startDate)}{it.endDate !== it.startDate ? ` to ${fmtDay(it.endDate)}` : ''}{it.crew ? ` · ${it.crew}` : ''}</span></span>
+        {it.assignee?.id === me?.user.id && <span className="chip c-sub">You</span>}
+      </Link>) })),
+    ...weekInspections.map((i) => ({ key: i.id, date: i.date, node: (
+      <Link key={i.id} to={`/projects/${i.projectId}?tab=inspections&i=${i.id}`} className="row rec">
+        <span className="dot sq" style={{ background: colorFor(i.projectId) }} />
+        <span className="grow"><span className="t">{i.reinspection ? 'Reinspection: ' : ''}{i.name}</span><span className="small mute">{i.projectName} · {i.date === today() ? 'today' : fmtDay(i.date)}{i.window ? ` · ${i.window}` : ''}{i.responsible ? ` · ${i.responsible.name}` : ''}</span></span>
+        <span className={`chip ${i.status === 'passed' ? 'c-ok' : 'c-warn'}`}>{i.status === 'passed' ? 'Passed' : 'Inspection'}</span>
+      </Link>) })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
   const toReview = useCached('home:review', () => can('receipt.review') ? api.receipts({ status: 'needs_review' }) : Promise.resolve({ receipts: [] }), [me?.user.id]).data?.receipts.length;
   const overdue = useCached('home:overdue', () => can('invoice.view') ? api.invoices({ status: 'overdue' }) : Promise.resolve({ invoices: [] }), [me?.user.id]).data?.invoices;
   const hour = new Date().getHours();
@@ -124,12 +141,7 @@ export function Home() {
       {can('schedule.view') && (
         <section className="card">
           <div className="hd"><h2 className="h2">Next 7 days</h2><span className="sp" /><Link className="lnk" to="/schedule">Lookahead</Link></div>
-          {week.length ? <div className="list">{week.slice(0, 8).map((it) => (
-            <Link key={it.id} to="/schedule" className="row rec">
-              <span className="dot" style={{ background: colorFor(it.projectId) }} />
-              <span className="grow"><span className="t">{it.title}</span><span className="small mute">{it.projectName} · {it.startDate <= today() ? 'today' : fmtDay(it.startDate)}{it.endDate !== it.startDate ? ` to ${fmtDay(it.endDate)}` : ''}{it.crew ? ` · ${it.crew}` : ''}</span></span>
-              {it.assignee?.id === me?.user.id && <span className="chip c-sub">You</span>}
-            </Link>))}{week.length > 8 && <Link className="lnk" to="/schedule">{week.length - 8} more</Link>}</div>
+          {rows.length ? <div className="list">{rows.slice(0, 10).map((r) => r.node)}{rows.length > 10 && <Link className="lnk" to="/schedule">{rows.length - 10} more</Link>}</div>
             : <div className="mute">Nothing scheduled in the next 7 days.</div>}
         </section>
       )}

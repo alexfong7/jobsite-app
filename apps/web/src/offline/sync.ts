@@ -1,5 +1,5 @@
 import { db, type CapturePayload, type OutboxItem, type RecentUpload } from './db';
-import { getKey, seal, unseal } from './vault';
+import { getKey, keyFor, RETIRED_KEY_MESSAGE, seal, unseal } from './vault';
 
 /*
  * The upload queue. Photos are saved to this device first, then sent one at a time whenever
@@ -63,9 +63,9 @@ export class UploadQueue {
   /** Encrypt and save a capture on this device, then try to send it. Works with no signal. */
   async enqueue(item: Pick<OutboxItem, 'id' | 'kind' | 'projectId' | 'createdAt' | 'bytes'>, payload: CapturePayload) {
     if (!this.who) throw new Error('Sign in to save photos');
-    const key = await getKey(this.who.userId, this.who.companyId);
-    if (!key) throw new Error('This device is not unlocked for your account. Sign in again.');
-    const sealed = await seal(key, payload);
+    const k = await getKey(this.who.userId, this.who.companyId);
+    if (!k) throw new Error('This device is not unlocked for your account. Sign in again.');
+    const sealed = await seal(k.key, payload, k.id);
     await (await db()).put('outbox', { ...item, ...this.who, sealed, status: 'queued', attempts: 0, nextAttemptAt: 0, lastError: null });
     void this.emit();
     void this.kick();
@@ -87,8 +87,9 @@ export class UploadQueue {
   async thumb(id: string): Promise<Blob | null> {
     if (!this.who) return null;
     const it = await (await db()).get('outbox', id);
-    const key = await getKey(this.who.userId, this.who.companyId);
-    if (!it || !key || !this.mine(it)) return null;
+    if (!it || !this.mine(it)) return null;
+    const key = await keyFor(this.who.userId, this.who.companyId, it.sealed);
+    if (!key) return null;
     try { return (await unseal(key, it.sealed)).thumb; } catch { return null; }
   }
 
@@ -135,8 +136,7 @@ export class UploadQueue {
     if (!this.isOnline()) { this.paused = 'offline'; void this.emit(); return; }
     if (this.paused === 'offline') this.paused = null;
     if (this.paused) return;
-    const key = await getKey(this.who.userId, this.who.companyId);
-    if (!key) return;
+    if (!(await getKey(this.who.userId, this.who.companyId))) return;
     try {
       for (;;) {
         const due = (await this.list()).filter((x) => x.status === 'queued' && x.nextAttemptAt <= this.now());
@@ -144,6 +144,8 @@ export class UploadQueue {
         if (!it) break;
         const d = await db();
         let payload: CapturePayload;
+        const key = await keyFor(it.userId, it.companyId, it.sealed);
+        if (!key) { await d.put('outbox', { ...it, status: 'failed', lastError: RETIRED_KEY_MESSAGE }); continue; }
         try { payload = await unseal(key, it.sealed); }
         catch {
           await d.put('outbox', { ...it, status: 'failed', lastError: 'Could not unlock this capture on this device.' });

@@ -37,6 +37,10 @@ Record: phone model, OS version, browser, date, tester.
 | 12 | Take a photo, lock the phone straight away, wait 2 minutes, unlock | iPhone: upload resumes only once the app is in front (known limit). Android: note what happens | | |
 | 13 | Rotate the phone; take a portrait and a landscape photo | Both show the right way up in preview and on the computer | | |
 | 14 | HEIC (iPhone "High Efficiency" camera setting) | Upload works; the original is kept as HEIC, the preview is JPEG | | |
+| 15 | As Mateo, open Alder Street ADU → **Inspections** → Rough electrical; tick a correction | The tick stays after closing and reopening; Kim sees it on the computer | | |
+| 16 | Record a result (Pass) on Framing; attach a photo from the camera with **Photo** | Status becomes Passed; the photo appears under "Photos and reports" | | |
+| 17 | Open **Schedule** | Scheduled inspections show with a square marker and the time window | | |
+| 18 | Kim: open a photo → **Copy to share (no location)**; open the file's details on the phone | The copy has no location; the original download still has it | | |
 
 Report anything unexpected with a screenshot of the badge's detail panel (tap the badge).
 

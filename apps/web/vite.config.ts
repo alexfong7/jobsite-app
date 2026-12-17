@@ -1,8 +1,9 @@
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
+import { writeFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { BRAND } from '../../packages/shared/src/brand';
+import { BRAND, brandCss, brandIconSvg } from '../../packages/shared/src/brand';
 
 const API = process.env.API_ORIGIN || 'http://127.0.0.1:8787';
 // DEVICE=1: serve on the local network over HTTPS (self-signed) so real phones can test camera
@@ -13,7 +14,16 @@ export default defineConfig({
   plugins: [
     react(),
     ...(DEVICE ? [basicSsl({ name: 'jobsite-local-test' })] : []),
-    { name: 'brand-html', transformIndexHtml: (html: string) => html.replaceAll('__APP_NAME__', BRAND.name) },
+    {
+      name: 'brand',
+      // 'pre' so the brand CSS is in place before Vite processes inline styles.
+      transformIndexHtml: {
+        order: 'pre' as const,
+        handler: (html: string) => html.replaceAll('__APP_NAME__', BRAND.name).replace('__THEME__', BRAND.colors.sidebar).replace('__BRAND_CSS__', brandCss()),
+      },
+      // The SVG icon is drawn from the brand colours on every start and build.
+      configResolved: (cfg: { root: string }) => { writeFileSync(`${cfg.root}/public/icon.svg`, brandIconSvg()); },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false, // registered in src/main.tsx
@@ -22,7 +32,7 @@ export default defineConfig({
         name: BRAND.name,
         short_name: BRAND.shortName,
         description: BRAND.tagline,
-        theme_color: '#15181c',
+        theme_color: BRAND.colors.sidebar,
         background_color: '#efefec',
         display: 'standalone',
         start_url: '/',

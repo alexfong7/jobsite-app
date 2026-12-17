@@ -4,6 +4,7 @@ import type { Receipt } from '@jobsite/shared';
 import { z } from 'zod';
 import type { Db, Tx } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
+import { checkStorageAlerts } from '../lib/plan.js';
 import type { AuthedContext } from '../lib/http.js';
 import { conflict, forbidden, HttpError, notFound, parse, requireAuth, requirePerm, uuidParam } from '../lib/http.js';
 import { isWebImage, MB, readUpload, sha256Hex, sniffFile } from '../lib/upload.js';
@@ -126,6 +127,7 @@ export function receiptRoutes(app: FastifyInstance, db: Db, store: ObjectStore, 
           meta.paymentMethod, meta.notes, meta.takenAt ?? null, keys.image, keys.preview, keys.thumb, kind.type, image.length, digest]);
       const r = (await tx.query(`${SELECT} WHERE r.id = $1`, [id])).rows[0];
       if (!r || r.sha256 !== digest) throw conflict('A different receipt already uses this id', 'id_conflict');
+      await checkStorageAlerts(tx);
       return { r, created: ins.rowCount === 1 };
     });
 
@@ -168,6 +170,7 @@ export function receiptRoutes(app: FastifyInstance, db: Db, store: ObjectStore, 
       const r = await load(tx, a, id);
       if (!canEdit(a, r)) throw forbidden('You can only remove your own receipts before they are reviewed');
       await tx.query('UPDATE receipts SET deleted_at = now() WHERE id = $1', [id]);
+      await checkStorageAlerts(tx);
       return { ok: true, restorableUntil: new Date(Date.now() + RESTORE_DAYS * 864e5).toISOString() };
     });
   });
@@ -180,6 +183,7 @@ export function receiptRoutes(app: FastifyInstance, db: Db, store: ObjectStore, 
       if (!canEdit(a, r)) throw forbidden();
       if (r.deleted_at && Date.now() - r.deleted_at.getTime() > RESTORE_DAYS * 864e5) throw conflict('This receipt was removed more than 30 days ago', 'expired');
       await tx.query('UPDATE receipts SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL', [id]);
+      await checkStorageAlerts(tx);
       return { receipt: await toReceipt(store, await load(tx, a, id)) };
     });
   });

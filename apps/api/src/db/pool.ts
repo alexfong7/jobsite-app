@@ -15,7 +15,11 @@ export interface RequestContext {
 }
 
 export function createPool(url: string): Db {
-  return new pg.Pool({ connectionString: url, max: 10, idleTimeoutMillis: 30_000 });
+  const pool = new pg.Pool({ connectionString: url, max: 10, idleTimeoutMillis: 30_000 });
+  // An idle connection dropped by the database (restart, failover) must not crash the server;
+  // the pool discards it and opens a new one on the next request.
+  pool.on('error', (err) => { console.error(`database connection lost: ${err.message}`); });
+  return pool;
 }
 
 /**

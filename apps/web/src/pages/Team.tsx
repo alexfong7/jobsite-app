@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ROLE_HELP, ROLE_LABEL, ROLES, type Invite, type Role } from '@jobsite/shared';
+import { useEffect, useState, type FormEvent } from 'react';
+import { DEFAULT_PERMISSIONS, OWNER_LOCKED, OWNER_ONLY, PERMISSION_GROUPS, ROLE_HELP, ROLE_LABEL, ROLES, type Invite, type Permission, type Role } from '@jobsite/shared';
 import { api, ApiError } from '../api';
 import { Empty, Field, fmtDate, fmtWhen, Icon, Modal } from '../components/ui';
 import { useApp, useCached } from '../state';
@@ -11,6 +11,7 @@ export function Team() {
   const invites = useCached('invites', () => (manage ? api.invites() : Promise.resolve({ invites: [] as Invite[] })), [manage]);
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<{ userId: string; name: string } | null>(null);
+  const [permFor, setPermFor] = useState<{ userId: string; name: string } | null>(null);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try { await fn(); toast(ok); await members.reload(); await invites.reload(); } catch (e) { toast(e instanceof ApiError ? e.message : 'Could not save'); }
@@ -24,7 +25,8 @@ export function Team() {
           {members.data?.members.map((m) => (
             <div className="row" key={m.userId}>
               <span className="av2">{m.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</span>
-              <span className="grow"><span className="t">{m.name}{m.userId === me?.user.id && <span className="mute"> (you)</span>}</span><span className="small mute">{m.email} · joined {fmtDate(m.joinedAt)}</span></span>
+              <span className="grow"><span className="t">{m.name}{m.userId === me?.user.id && <span className="mute"> (you)</span>}{m.customised && <span className="chip c-warn sm-chip">Custom permissions</span>}</span><span className="small mute">{m.email} · joined {fmtDate(m.joinedAt)}</span></span>
+              {manage && <button className="btn sm" onClick={() => setPermFor(m)} aria-label={`Permissions for ${m.name}`}><Icon n="lock" /><span className="hide-s">Permissions</span></button>}
               {manage && m.userId !== me?.user.id ? (
                 <>
                   <select aria-label={`Role for ${m.name}`} value={m.role} onChange={(e) => void act(() => api.setRole(m.userId, e.target.value), `${m.name} is now ${ROLE_LABEL[e.target.value as Role]}`)}>
@@ -52,6 +54,7 @@ export function Team() {
         <PermissionTable />
       </section>
       {members.data && !members.data.members.length && <Empty icon="users" title="No team members" />}
+      {permFor && <PersonPermissions userId={permFor.userId} name={permFor.name} onClose={(changed) => { setPermFor(null); if (changed) void members.reload(); }} />}
       {inviting && <InviteForm onClose={() => { setInviting(false); void invites.reload(); }} />}
       {removing && (
         <Modal title={`Remove ${removing.name}?`} onClose={() => setRemoving(null)}>
@@ -110,44 +113,106 @@ export function Activity() {
   );
 }
 
-const PERM_GROUPS: [string, string[]][] = [
-  ['Projects', ['project.view', 'project.view.archived', 'project.create', 'project.edit', 'project.archive']],
-  ['Photos', ['photo.add', 'photo.edit.own', 'photo.edit.any', 'photo.delete.any']],
-  ['Receipts', ['receipt.add', 'receipt.view.any', 'receipt.review']],
-  ['Invoices', ['invoice.view', 'invoice.manage']],
-  ['Schedule', ['schedule.view', 'schedule.manage']],
-  ['Documents', ['doc.view', 'doc.manage']],
-  ['Team', ['member.manage', 'audit.view', 'company.settings']],
-];
-const PERM_LABEL: Record<string, string> = {
-  'project.view': 'See current projects', 'project.view.archived': 'See archived projects', 'project.create': 'Create projects', 'project.edit': 'Edit projects', 'project.archive': 'Archive and restore',
-  'photo.add': 'Add photos', 'photo.edit.own': 'Edit own photos', 'photo.edit.any': 'Edit anyone\'s photos', 'photo.delete.any': 'Remove anyone\'s photos',
-  'receipt.add': 'Add receipts', 'receipt.view.any': 'See everyone\'s receipts', 'receipt.review': 'Review receipts',
-  'invoice.view': 'See incoming invoices', 'invoice.manage': 'Enter and update invoices',
-  'schedule.view': 'See the schedule', 'schedule.manage': 'Plan the schedule', 'doc.view': 'Open documents', 'doc.manage': 'Upload documents',
-  'member.manage': 'Invite and manage people', 'audit.view': 'See the activity log', 'company.settings': 'Company settings',
-};
-
-/** What each role can do in this company, as the server resolves it. Read-only for now. */
+/** What each role can do in this company. Owners can change Office and Field; owner-only rights stay with owners. */
 function PermissionTable() {
+  const { can, toast, refresh } = useApp();
   const [open, setOpen] = useState(false);
   const perms = useCached('company:perms', () => api.companyPermissions(), []);
+  const edit = can('company.settings');
+  const [draft, setDraft] = useState<Record<string, Set<string>> | null>(null);
+  const [saving, setSaving] = useState(false);
   const r = perms.data?.resolved;
+  const cur = draft ?? (r ? Object.fromEntries(ROLES.map((x) => [x, new Set(r[x])])) : null);
+  const locked = (role: Role, p: Permission) => role === 'owner' ? OWNER_LOCKED.includes(p) || !edit : OWNER_ONLY.includes(p) || !edit;
+  const toggle = (role: Role, p: Permission) => {
+    if (!cur) return;
+    const next = Object.fromEntries(ROLES.map((x) => [x, new Set(cur[x])]));
+    if (next[role]!.has(p)) next[role]!.delete(p); else next[role]!.add(p);
+    setDraft(next);
+  };
+  const save = async () => {
+    if (!cur) return;
+    setSaving(true);
+    try {
+      const body = Object.fromEntries(ROLES.map((role) => {
+        const def = new Set<string>(DEFAULT_PERMISSIONS[role]);
+        return [role, { grant: [...cur[role]!].filter((p) => !def.has(p)), revoke: [...def].filter((p) => !cur[role]!.has(p)) }];
+      }));
+      await api.setCompanyPermissions(body);
+      setDraft(null); await perms.reload(); await refresh(); toast('Permissions saved');
+    } catch (e) { toast(e instanceof ApiError ? e.message : 'Could not save'); } finally { setSaving(false); }
+  };
+  const reset = (role: Role) => { if (!cur) return; setDraft({ ...cur, [role]: new Set(DEFAULT_PERMISSIONS[role]) }); };
   return (
     <div>
-      <button className="lnk" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} detailed permissions</button>
-      {open && r && (
+      <button className="lnk" onClick={() => setOpen(!open)}>{open ? 'Hide' : edit ? 'Show and change' : 'Show'} detailed permissions</button>
+      {open && cur && (
         <div className="tscroll">
           <table className="ptable perm">
             <thead><tr><th />{ROLES.map((role) => <th key={role}>{ROLE_LABEL[role]}</th>)}</tr></thead>
-            <tbody>{PERM_GROUPS.flatMap(([g, ps]) => [
-              <tr key={g} className="grp"><td colSpan={4}>{g}</td></tr>,
-              ...ps.map((p) => <tr key={p}><td>{PERM_LABEL[p]}</td>{ROLES.map((role) => <td key={role} className="c">{r[role]?.includes(p) ? <Icon n="check" className="ok-t" /> : <span className="mute">–</span>}</td>)}</tr>),
+            <tbody>{PERMISSION_GROUPS.flatMap(({ title, items }) => [
+              <tr key={title} className="grp"><td colSpan={4}>{title}</td></tr>,
+              ...items.map(([p, label]) => <tr key={p}><td>{label}</td>{ROLES.map((role) => (
+                <td key={role} className="c">{edit
+                  ? <input type="checkbox" aria-label={`${ROLE_LABEL[role]}: ${label}`} checked={cur[role]!.has(p)} disabled={locked(role, p)} onChange={() => toggle(role, p)} />
+                  : cur[role]!.has(p) ? <Icon n="check" className="ok-t" /> : <span className="mute">–</span>}</td>
+              ))}</tr>),
             ])}</tbody>
           </table>
-          <p className="mute small">These are the starting permissions. They can be adjusted per company later without changing the app.</p>
+          {edit ? (
+            <div className="tools wrapr">
+              <span className="mute small grow">Greyed boxes are fixed: owners always keep team, settings and plan control, and only owners can have them.</span>
+              <button className="btn sm" onClick={() => reset('office')}>Reset Office</button>
+              <button className="btn sm" onClick={() => reset('field')}>Reset Field</button>
+              <button className="btn sm" disabled={!draft} onClick={() => setDraft(null)}>Undo changes</button>
+              <button className="btn sm pri" disabled={!draft || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save permissions'}</button>
+            </div>
+          ) : <p className="mute small">Only owners can change these.</p>}
         </div>
       )}
     </div>
+  );
+}
+
+/** Adjust one person's permissions on top of their role. */
+function PersonPermissions({ userId, name, onClose }: { userId: string; name: string; onClose: (changed: boolean) => void }) {
+  const { toast } = useApp();
+  const [data, setData] = useState<{ role: Role; roleResolved: Permission[]; resolved: Permission[] } | null>(null);
+  const [on, setOn] = useState<Set<Permission>>(new Set());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void api.memberPermissions(userId).then((d) => { setData(d); setOn(new Set(d.resolved)); }); }, [userId]);
+  if (!data) return <Modal title={`Permissions for ${name}`} onClose={() => onClose(false)}><p className="mute">Loading…</p></Modal>;
+  const base = new Set(data.roleResolved);
+  const grant = [...on].filter((p) => !base.has(p)), revoke = [...base].filter((p) => !on.has(p));
+  const fixed = (p: Permission) => data.role === 'owner' ? OWNER_LOCKED.includes(p) : OWNER_ONLY.includes(p);
+  const save = async (g: string[], r: string[]) => {
+    setBusy(true);
+    try { await api.setMemberPermissions(userId, { grant: g, revoke: r }); toast(`Permissions for ${name} saved`); onClose(true); }
+    catch (e) { toast(e instanceof ApiError ? e.message : 'Could not save'); setBusy(false); }
+  };
+  return (
+    <Modal title={`Permissions for ${name}`} onClose={() => onClose(false)} wide>
+      <p className="mute small">Starts from the {ROLE_LABEL[data.role]} role. Changes here apply to {name} only. <b className="c-warn">Highlighted</b> rows differ from the role.</p>
+      <div className="tscroll tall">
+        <table className="ptable perm">
+          <tbody>{PERMISSION_GROUPS.flatMap(({ title, items }) => [
+            <tr key={title} className="grp"><td colSpan={2}>{title}</td></tr>,
+            ...items.map(([p, label]) => (
+              <tr key={p} className={on.has(p) !== base.has(p) ? 'diff' : ''}>
+                <td><label className="chk"><input type="checkbox" checked={on.has(p)} disabled={fixed(p)}
+                  onChange={() => { const n = new Set(on); if (n.has(p)) n.delete(p); else n.add(p); setOn(n); }} />{label}</label></td>
+                <td className="small mute">{on.has(p) !== base.has(p) ? (on.has(p) ? 'added for this person' : 'removed for this person') : ''}</td>
+              </tr>
+            )),
+          ])}</tbody>
+        </table>
+      </div>
+      <div className="acts">
+        <button className="btn" disabled={busy || (!grant.length && !revoke.length && data.resolved.length === data.roleResolved.length)} onClick={() => void save([], [])}>Use role defaults</button>
+        <span className="sp" />
+        <button className="btn" onClick={() => onClose(false)}>Cancel</button>
+        <button className="btn pri" disabled={busy} onClick={() => void save(grant, revoke)}>Save</button>
+      </div>
+    </Modal>
   );
 }

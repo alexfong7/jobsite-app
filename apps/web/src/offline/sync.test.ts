@@ -24,7 +24,9 @@ function harness(responses: number[]) {
   return { q, calls, got, advance: (ms: number) => { clock += ms; }, setOnline: (v: boolean) => { online = v; } };
 }
 const remaining = async () => (await (await db()).getAll('outbox')).map((x) => `${x.id}:${x.status}:${x.attempts}`);
-async function signIn(q: UploadQueue, w: typeof who, key: string) { await unlock(w.userId, w.companyId, key); q.setSession(w); }
+async function signIn(q: UploadQueue, w: typeof who, key: string, id = 'k1', previous: { id: string; key: string }[] = []) {
+  const r = await unlock(w.userId, w.companyId, { id, key, previous }); q.setSession(w); return r;
+}
 
 beforeEach(async () => { const d = await db(); await d.clear('outbox'); await d.clear('recent'); await lock(); });
 
@@ -160,5 +162,67 @@ describe('upload queue', () => {
     await new Promise((r) => setTimeout(r, 20));
     await h.q.kick();
     expect(h.calls).toEqual(['a']);
+  });
+});
+
+describe('device key rotation and recovery', () => {
+  const KEY3 = Buffer.alloc(32, 3).toString('base64url');
+  const sealedWith = async (id: string) => (await (await db()).get('outbox', id))!.sealed.keyId;
+
+  it('re-seals waiting captures with the new key at the next sign-in, then uploads them', async () => {
+    const h = harness([]);
+    h.setOnline(false);
+    await signIn(h.q, who, KEY1, 'k1');
+    await h.q.enqueue(item('a'), payload('a'));
+    expect(await sealedWith('a')).toBe('k1');
+    // The server secret is rotated: k2 is current, k1 is still accepted.
+    const r = await signIn(h.q, who, KEY3, 'k2', [{ id: 'k1', key: KEY1 }]);
+    expect(r).toEqual({ resealed: 1, stranded: 0 });
+    expect(await sealedWith('a')).toBe('k2');
+    // Even once k1 is retired, the capture still opens and uploads intact.
+    await signIn(h.q, who, KEY3, 'k2');
+    h.setOnline(true); await h.q.kick();
+    expect(h.calls).toEqual(['a']);
+    expect(h.got.a!.meta.caption).toBe('Secret caption a');
+  });
+
+  it('a capture whose key was retired before re-sealing is shown as failed with an explanation, and recovers if the key is restored', async () => {
+    const h = harness([]);
+    h.setOnline(false);
+    await signIn(h.q, who, KEY1, 'k1');
+    await h.q.enqueue(item('b'), payload('b'));
+    // Retired too early: the phone never signed in during the overlap.
+    const r = await signIn(h.q, who, KEY3, 'k2');
+    expect(r.stranded).toBe(1);
+    h.setOnline(true); await h.q.kick();
+    expect(h.calls).toEqual([]);
+    const it1 = (await (await db()).get('outbox', 'b'))!;
+    expect(it1.status).toBe('failed');
+    expect(it1.lastError).toMatch(/retired/);
+    // Recovery: the owner puts k1 back as a previous key; the next sign-in revives the capture.
+    await signIn(h.q, who, KEY3, 'k2', [{ id: 'k1', key: KEY1 }]);
+    await h.q.kick();
+    expect(h.calls).toEqual(['b']);
+    expect(await remaining()).toEqual([]);
+  });
+
+  it('captures saved before key ids existed are treated as k1', async () => {
+    const h = harness([]);
+    h.setOnline(false);
+    await signIn(h.q, who, KEY1, 'k1');
+    await h.q.enqueue(item('c'), payload('c'));
+    const d = await db(); const it = (await d.get('outbox', 'c'))!;
+    const { keyId: _drop, ...legacy } = it.sealed; await d.put('outbox', { ...it, sealed: legacy });
+    h.setOnline(true); await h.q.kick();
+    expect(h.calls).toEqual(['c']);
+  });
+
+  it('signing out removes current and previous keys', async () => {
+    const h = harness([]);
+    await signIn(h.q, who, KEY3, 'k2', [{ id: 'k1', key: KEY1 }]);
+    expect((await (await db()).getAllKeys('keys')).length).toBe(2);
+    await lock(who.userId, who.companyId);
+    expect((await (await db()).getAllKeys('keys')).length).toBe(0);
+    expect(await getKey(who.userId, who.companyId)).toBeNull();
   });
 });

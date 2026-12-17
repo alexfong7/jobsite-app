@@ -4,6 +4,7 @@ import type { Photo } from '@jobsite/shared';
 import { z } from 'zod';
 import type { Db, Tx } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
+import { checkStorageAlerts } from '../lib/plan.js';
 import { conflict, forbidden, HttpError, notFound, parse, requirePerm, uuidParam } from '../lib/http.js';
 import type { ObjectStore } from '../storage/index.js';
 import { photoKeys } from '../storage/index.js';
@@ -107,6 +108,7 @@ export function photoRoutes(app: FastifyInstance, db: Db, store: ObjectStore) {
         [id, a.companyId, pid, a.userId, meta.caption, meta.tag, meta.takenAt ?? null, keys.image, hasPreview ? keys.preview : null, keys.thumb, kind.type, image.length, digest, meta.width ?? null, meta.height ?? null]);
       const r = (await tx.query(`${SELECT} WHERE ph.id = $1`, [id])).rows[0];
       if (!r || r.sha256 !== digest) throw conflict('A different photo already uses this id', 'id_conflict');
+      await checkStorageAlerts(tx);
       return { r, created: ins.rowCount === 1 };
     });
     reply.status(row.created ? 201 : 200);
@@ -132,6 +134,7 @@ export function photoRoutes(app: FastifyInstance, db: Db, store: ObjectStore) {
       const r = await loadPhoto(tx, id);
       if (r.created_by !== a.userId && !a.perms.has('photo.delete.any')) throw forbidden('You can only remove your own photos');
       await tx.query('UPDATE photos SET deleted_at = now() WHERE id = $1', [id]);
+      await checkStorageAlerts(tx);
       return { ok: true, restorableUntil: new Date(Date.now() + RESTORE_DAYS * 864e5).toISOString() };
     });
   });
@@ -144,6 +147,7 @@ export function photoRoutes(app: FastifyInstance, db: Db, store: ObjectStore) {
       if (r.created_by !== a.userId && !a.perms.has('photo.delete.any')) throw forbidden();
       if (r.deleted_at && Date.now() - r.deleted_at.getTime() > RESTORE_DAYS * 864e5) throw conflict('This photo was removed more than 30 days ago', 'expired');
       await tx.query('UPDATE photos SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL', [id]);
+      await checkStorageAlerts(tx);
       return { photo: await toPhoto(store, await loadPhoto(tx, id)) };
     });
   });

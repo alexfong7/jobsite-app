@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { SCHEDULE_STATUSES, type Member, type Project, type ScheduleItem } from '@jobsite/shared';
+import { INSPECTION_STATUS_LABEL, SCHEDULE_STATUSES, type CalendarInspection, type Member, type Project, type ScheduleItem } from '@jobsite/shared';
 import { api, ApiError } from '../api';
 import { addDays, Confirm, Empty, Field, fmtDay, Icon, Modal, parseYmd, today, weekStart, ymd } from '../components/ui';
 import { useApp, useCached } from '../state';
@@ -15,6 +15,24 @@ const STATUS_CHIP: Record<ScheduleItem['status'], string> = { planned: 'c-n', in
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const covers = (it: ScheduleItem, day: string) => it.startDate <= day && it.endDate >= day;
 const span = (it: ScheduleItem) => (it.startDate === it.endDate ? fmtDay(it.startDate, { month: 'short', day: 'numeric' }) : `${fmtDay(it.startDate, { month: 'short', day: 'numeric' })} – ${fmtDay(it.endDate, { month: 'short', day: 'numeric' })}`);
+
+const inspOn = (list: CalendarInspection[], day: string) => list.filter((i) => i.date === day);
+const inspChip = (i: CalendarInspection) => (i.status === 'passed' ? 'c-ok' : i.status === 'failed' ? 'c-bad' : i.status === 'partial' ? 'c-warn' : 'c-insp');
+const inspLabel = (i: CalendarInspection) => (i.status === 'scheduled' ? (i.reinspection ? 'Reinspection' : 'Inspection') : INSPECTION_STATUS_LABEL[i.status]);
+
+/** A scheduled inspection in the calendar or lookahead; opens the project's inspection list. */
+function InspectionRow({ i, showProject = true }: { i: CalendarInspection; showProject?: boolean }) {
+  return (
+    <Link className="row rec insp" to={`/projects/${i.projectId}?tab=inspections&i=${i.id}`}>
+      <span className="dot sq" style={{ background: colorFor(i.projectId) }} />
+      <span className="grow">
+        <span className="t">{i.name}</span>
+        <span className="small mute">{[showProject && i.projectName, i.window, i.responsible?.name].filter(Boolean).join(' · ')}</span>
+      </span>
+      <span className={`chip ${inspChip(i)}`}><Icon n="check" />{inspLabel(i)}</span>
+    </Link>
+  );
+}
 
 function useScheduleData(from: string, to: string, projectId: string, mine: boolean) {
   const f = { from, to, projectId, mine: mine ? '1' : '' };
@@ -64,8 +82,10 @@ function MonthView({ projectId, mine, onOpen }: { projectId: string; mine: boole
   const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
   const data = useScheduleData(days[0]!, days[41]!, projectId, mine);
   const items = data.data?.items ?? [];
+  const insp = data.data?.inspections ?? [];
   const shift = (n: number) => { const d = parseYmd(first); d.setMonth(d.getMonth() + n); setMonth(ymd(d).slice(0, 7)); };
   const dayItems = items.filter((it) => covers(it, picked));
+  const dayInsp = inspOn(insp, picked);
   return (
     <section className="stack">
       <div className="tools">
@@ -79,16 +99,22 @@ function MonthView({ projectId, mine, onOpen }: { projectId: string; mine: boole
         {DOW.map((d) => <div key={d} className="cal-h">{d}</div>)}
         {days.map((d) => {
           const its = items.filter((it) => covers(it, d));
+          const ins = inspOn(insp, d);
+          const shown = Math.max(0, 3 - ins.length);
           return (
             <div key={d} role="gridcell" className={`cal-d ${d.slice(0, 7) !== month ? 'out' : ''} ${d === today() ? 'now' : ''} ${d === picked ? 'picked' : ''}`}
               onClick={() => setPicked(d)} onDoubleClick={() => can('schedule.manage') && onOpen({ startDate: d })}>
               <span className="n">{Number(d.slice(8))}</span>
-              {its.slice(0, 3).map((it) => (
+              {ins.slice(0, 3).map((i) => (
+                <Link key={i.id} className={`cal-i insp ${i.status === 'passed' ? 'done' : ''}`} style={{ borderLeftColor: colorFor(i.projectId) }} onClick={(e) => e.stopPropagation()}
+                  to={`/projects/${i.projectId}?tab=inspections&i=${i.id}`} title={`Inspection: ${i.name} · ${i.projectName}`}>{i.name}</Link>
+              ))}
+              {its.slice(0, shown).map((it) => (
                 <button key={it.id} className={`cal-i ${it.status === 'done' ? 'done' : ''}`} style={{ borderLeftColor: colorFor(it.projectId) }}
                   onClick={(e) => { e.stopPropagation(); onOpen(it); }} title={`${it.title} · ${it.projectName}`}>{it.title}</button>
               ))}
-              {its.length > 3 && <span className="cal-more">+{its.length - 3} more</span>}
-              <span className="cal-dots">{its.slice(0, 4).map((it) => <i key={it.id} style={{ background: colorFor(it.projectId) }} />)}</span>
+              {its.length + ins.length > 3 && <span className="cal-more">+{its.length + ins.length - 3} more</span>}
+              <span className="cal-dots">{ins.slice(0, 2).map((i) => <i key={i.id} className="sq" style={{ background: colorFor(i.projectId) }} />)}{its.slice(0, 4 - Math.min(2, ins.length)).map((it) => <i key={it.id} style={{ background: colorFor(it.projectId) }} />)}</span>
             </div>
           );
         })}
@@ -96,7 +122,7 @@ function MonthView({ projectId, mine, onOpen }: { projectId: string; mine: boole
       <div className="card">
         <div className="hd"><h2 className="h2">{fmtDay(picked, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><span className="sp" />
           {can('schedule.manage') && <button className="btn sm" onClick={() => onOpen({ startDate: picked })}><Icon n="plus" />Add</button>}</div>
-        {dayItems.length ? <div className="list">{dayItems.map((it) => <ItemRow key={it.id} it={it} onOpen={onOpen} />)}</div> : <div className="mute">Nothing scheduled.</div>}
+        {dayItems.length || dayInsp.length ? <div className="list">{dayInsp.map((i) => <InspectionRow key={i.id} i={i} />)}{dayItems.map((it) => <ItemRow key={it.id} it={it} onOpen={onOpen} />)}</div> : <div className="mute">Nothing scheduled.</div>}
       </div>
     </section>
   );
@@ -122,6 +148,7 @@ export function Lookahead({ projectId, mine, onOpen, printable, fixed }: { proje
   const end = addDays(start, weeks * 7 - 1);
   const data = useScheduleData(start, end, projectId, mine);
   const items = data.data?.items ?? [];
+  const insp = data.data?.inspections ?? [];
   const days = Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i));
   return (
     <section className="stack">
@@ -135,20 +162,23 @@ export function Lookahead({ projectId, mine, onOpen, printable, fixed }: { proje
         {printable && <Link className="btn sm" target="_blank" to={`/print/lookahead?${new URLSearchParams({ from: start, weeks: String(weeks), projectId, mine: mine ? '1' : '' })}`}><Icon n="print" />Print</Link>}
       </div>
       {data.stale && <div className="note">Offline: schedule from your last visit.</div>}
-      {data.data && !items.length && <Empty icon="calendar" title="Nothing scheduled in these weeks" />}
-      {items.length > 0 && Array.from({ length: weeks }, (_, w) => (
+      {data.data && !items.length && !insp.length && <Empty icon="calendar" title="Nothing scheduled in these weeks" />}
+      {(items.length > 0 || insp.length > 0) && Array.from({ length: weeks }, (_, w) => (
         <div key={w} className="card flush">
           <div className="sumrow"><b>Week of {fmtDay(days[w * 7]!, { month: 'long', day: 'numeric' })}</b></div>
           <div className="la">
             {days.slice(w * 7, w * 7 + 7).map((d) => {
               const its = items.filter((it) => covers(it, d));
+              const ins = inspOn(insp, d);
               const weekend = parseYmd(d).getDay() % 6 === 0;
-              if (weekend && !its.length) return null;
+              if (weekend && !its.length && !ins.length) return null;
               return (
                 <div key={d} className={`la-d ${d === today() ? 'now' : ''}`}>
                   <div className="la-h">{fmtDay(d, { weekday: 'short' })}<b>{fmtDay(d, { day: 'numeric' })}</b></div>
                   <div className="la-items">
-                    {its.length ? its.map((it) => <ItemRow key={it.id} it={it} onOpen={onOpen} showProject={!fixed} />) : <span className="mute small">—</span>}
+                    {ins.map((i) => <InspectionRow key={i.id} i={i} showProject={!fixed} />)}
+                    {its.map((it) => <ItemRow key={it.id} it={it} onOpen={onOpen} showProject={!fixed} />)}
+                    {!its.length && !ins.length && <span className="mute small">—</span>}
                   </div>
                 </div>
               );
@@ -258,10 +288,11 @@ export function LookaheadPrint() {
   const weeks = Math.min(3, Math.max(1, Number(sp.get('weeks')) || 2));
   const to = addDays(from, weeks * 7 - 1);
   const [items, setItems] = useState<ScheduleItem[] | null>(null);
-  useEffect(() => { void api.schedule({ from, to, projectId: sp.get('projectId') || '', mine: sp.get('mine') || '' }).then((r) => setItems(r.items)); }, [sp.toString()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [insp, setInsp] = useState<CalendarInspection[]>([]);
+  useEffect(() => { void api.schedule({ from, to, projectId: sp.get('projectId') || '', mine: sp.get('mine') || '' }).then((r) => { setItems(r.items); setInsp(r.inspections ?? []); }); }, [sp.toString()]); // eslint-disable-line react-hooks/exhaustive-deps
   const days = useMemo(() => Array.from({ length: weeks * 7 }, (_, i) => addDays(from, i)), [from, weeks]);
   if (!items) return <div className="print-page mute">Preparing…</div>;
-  const projectName = sp.get('projectId') ? items[0]?.projectName ?? 'Project' : 'All projects';
+  const projectName = sp.get('projectId') ? items[0]?.projectName ?? insp[0]?.projectName ?? 'Project' : 'All projects';
   return (
     <div className="print-page">
       <div className="no-print tools"><button className="btn pri" onClick={() => window.print()}><Icon n="print" />Print</button></div>
@@ -273,13 +304,16 @@ export function LookaheadPrint() {
         <thead><tr><th style={{ width: '16%' }}>Day</th><th>Work</th><th style={{ width: '22%' }}>Project</th><th style={{ width: '20%' }}>Crew / person</th><th style={{ width: '10%' }}>Status</th></tr></thead>
         <tbody>{days.flatMap((d) => {
           const its = items.filter((it) => covers(it, d));
+          const ins = inspOn(insp, d);
           const weekend = parseYmd(d).getDay() % 6 === 0;
-          if (!its.length) return weekend ? [] : [<tr key={d} className="empty-day"><td>{fmtDay(d)}</td><td colSpan={4}>—</td></tr>];
-          return its.map((it, i) => (
-            <tr key={d + it.id} className={i === 0 ? 'first' : ''}>
-              <td>{i === 0 ? fmtDay(d) : ''}</td>
-              <td>{it.title}{it.startDate !== it.endDate && <span className="small"> ({span(it)})</span>}</td>
-              <td>{it.projectName}</td><td>{[it.crew, it.assignee?.name].filter(Boolean).join(' · ')}</td><td>{STATUS_LABEL[it.status]}</td>
+          if (!its.length && !ins.length) return weekend ? [] : [<tr key={d} className="empty-day"><td>{fmtDay(d)}</td><td colSpan={4}>—</td></tr>];
+          const rows = [
+            ...ins.map((x) => ({ key: x.id, work: <><b>{x.reinspection ? 'Reinspection' : 'Inspection'}:</b> {x.name}{x.window ? <span className="small"> ({x.window})</span> : null}</>, project: x.projectName, who: x.responsible?.name ?? '', status: INSPECTION_STATUS_LABEL[x.status] })),
+            ...its.map((it) => ({ key: it.id, work: <>{it.title}{it.startDate !== it.endDate && <span className="small"> ({span(it)})</span>}</>, project: it.projectName, who: [it.crew, it.assignee?.name].filter(Boolean).join(' · '), status: STATUS_LABEL[it.status] })),
+          ];
+          return rows.map((r, i) => (
+            <tr key={d + r.key} className={i === 0 ? 'first' : ''}>
+              <td>{i === 0 ? fmtDay(d) : ''}</td><td>{r.work}</td><td>{r.project}</td><td>{r.who}</td><td>{r.status}</td>
             </tr>
           ));
         })}</tbody>

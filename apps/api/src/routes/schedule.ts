@@ -6,6 +6,7 @@ import type { Db, Tx } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
 import type { AuthedContext } from '../lib/http.js';
 import { conflict, HttpError, notFound, parse, requirePerm, uuidParam } from '../lib/http.js';
+import { calendarInspections } from './inspections.js';
 import { visibleProject } from './projects.js';
 
 /*
@@ -49,7 +50,9 @@ export function scheduleRoutes(app: FastifyInstance, db: Db) {
       if (q.projectId) { args.push(q.projectId); where.push(`s.project_id = $${args.length}`); }
       if (q.mine === '1') { args.push(a.userId); where.push(`s.assignee_id = $${args.length}`); }
       const rows = (await tx.query(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY s.start_date, p.name, s.title`, args)).rows;
-      return { items: rows.map(toItem) };
+      // Scheduled inspections share the calendar and lookahead with work items.
+      const inspections = await calendarInspections(tx, a, { from: q.from, to: q.to, projectId: q.projectId, mine: q.mine === '1' });
+      return { items: rows.map(toItem), inspections };
     });
   });
 

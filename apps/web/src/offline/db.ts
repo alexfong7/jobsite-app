@@ -35,7 +35,7 @@ export interface RecentUpload { id: string; kind: OutboxItem['kind']; userId: st
 interface Schema extends DBSchema {
   outbox: { key: string; value: OutboxItem; indexes: { byCreated: string; byProject: string } };
   cache: { key: string; value: { key: string; at: number; data: unknown } };
-  keys: { key: string; value: { id: string; key: CryptoKey } };
+  keys: { key: string; value: { id: string; key: CryptoKey; current?: boolean } };
   recent: { key: string; value: RecentUpload; indexes: { byTime: number } };
 }
 

@@ -14,6 +14,7 @@ export const signupSchema = z.object({
   name: text(120).min(1),
   email: z.email().max(254).transform((e) => e.toLowerCase()),
   password: z.string().min(10).max(200),
+  plan: z.string().max(40).optional(),
 });
 export const loginSchema = z.object({
   email: z.email().max(254).transform((e) => e.toLowerCase()),
@@ -162,3 +163,87 @@ export function companyTerms(kind: string) {
     kindLabel: kind === 'subcontractor' ? 'Specialty subcontractor' : kind === 'builder' ? 'Builder' : 'General contractor',
   };
 }
+
+// ---------- Milestone 4 ----------
+export const INSPECTION_KINDS = ['required', 'special', 'qc'] as const;
+export const INSPECTION_KIND_LABEL = { required: 'Required', special: 'Special inspection', qc: 'Internal QC' } as const;
+export const INSPECTION_RESULTS = ['pass', 'fail', 'partial', 'cancelled'] as const;
+export const INSPECTION_STATUS_LABEL = {
+  not_scheduled: 'Not scheduled', scheduled: 'Scheduled', passed: 'Passed', failed: 'Failed: corrections', partial: 'Partial pass', not_applicable: 'Not needed',
+} as const;
+
+const inspectionFields = {
+  name: text(140).min(1),
+  kind: z.enum(INSPECTION_KINDS).default('required'),
+  scheduledDate: optDate,
+  scheduledWindow: text(40).optional().default(''),
+  responsibleId: uuid.optional().nullable(),
+  inspectorName: text(120).optional().default(''),
+  inspectorOrg: text(140).optional().default(''),
+  inspectorContact: text(140).optional().default(''),
+  reference: text(80).optional().default(''),
+  notes: text(2000).optional().default(''),
+};
+export const inspectionCreateSchema = z.object({ id: uuid, ...inspectionFields });
+export const inspectionUpdateSchema = z.object({
+  name: text(140).min(1).optional(),
+  kind: z.enum(INSPECTION_KINDS).optional(),
+  scheduledDate: optDate,
+  scheduledWindow: text(40).optional(),
+  responsibleId: uuid.optional().nullable(),
+  inspectorName: text(120).optional(),
+  inspectorOrg: text(140).optional(),
+  inspectorContact: text(140).optional(),
+  reference: text(80).optional(),
+  notes: text(2000).optional(),
+  notApplicable: z.boolean().optional(),
+  version: z.number().int().positive(),
+});
+export const correctionSchema = z.object({ id: z.string().min(1).max(40), text: text(500).min(1), done: z.boolean().default(false) });
+export const inspectionResultSchema = z.object({
+  id: uuid,
+  inspectedOn: z.iso.date(),
+  result: z.enum(INSPECTION_RESULTS),
+  inspectorName: text(120).optional().default(''),
+  notes: text(2000).optional().default(''),
+  corrections: z.array(correctionSchema).max(100).default([]),
+});
+export const inspectionResultUpdateSchema = z.object({
+  notes: text(2000).optional(),
+  corrections: z.array(correctionSchema).max(100).optional(),
+  version: z.number().int().positive(),
+});
+export const templateItemSchema = z.object({ name: text(140).min(1), kind: z.enum(INSPECTION_KINDS).default('required'), notes: text(500).optional() });
+export const inspectionTemplateSchema = z.object({
+  id: uuid,
+  name: text(120).min(1),
+  description: text(500).optional().default(''),
+  items: z.array(templateItemSchema).min(1).max(200),
+});
+export const inspectionTemplateUpdateSchema = z.object({
+  name: text(120).min(1).optional(),
+  description: text(500).optional(),
+  items: z.array(templateItemSchema).min(1).max(200).optional(),
+  version: z.number().int().positive(),
+});
+export const applyTemplateSchema = z.object({
+  templateId: z.string().min(1).max(60),             // a starter id or a company template uuid
+  /** Ids generated in the browser, one per item, so applying twice by accident does not duplicate. */
+  ids: z.array(uuid).min(1).max(200),
+});
+export const reorderSchema = z.object({ ids: z.array(uuid).min(1).max(500) });
+export const inspectionFileMetaSchema = z.object({
+  kind: z.enum(['photo', 'report']),
+  fileName: text(200).min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+const permList = z.array(z.string().max(60)).max(60).optional();
+export const permissionChangeSchema = z.object({ grant: permList, revoke: permList }).strict();
+export const planChangeSchema = z.object({
+  planId: z.string().min(1).max(40),
+  storageAddons: z.record(z.string().max(40), z.number().int().min(0).max(100)).default({}),
+}).strict();
+export const exportOptionsSchema = z.object({
+  location: z.enum(['remove', 'keep']).default('remove'),
+});

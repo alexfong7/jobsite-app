@@ -5,6 +5,7 @@ import type { Permission, Project } from '@jobsite/shared';
 import { api } from '../api';
 import { cacheGet } from '../offline/db';
 import { queue, useApp, useQueue } from '../state';
+import { NotificationBanner } from '../pages/Storage';
 import { CaptureSheet } from './Capture';
 import { PendingTiny, statusLabel } from './Pending';
 import { Confirm, fmtBytes, fmtWhen, Icon, Modal } from './ui';
@@ -17,6 +18,7 @@ const NAV: NavItem[] = [
   { to: '/receipts', label: 'Receipts', icon: 'receipt', perm: 'receipt.view.own' },
   { to: '/invoices', label: 'Invoices', icon: 'invoice', perm: 'invoice.view' },
   { to: '/team', label: 'Team', icon: 'users', perm: 'member.view' },
+  { to: '/storage', label: 'Plan & storage', icon: 'storage', perm: 'storage.view' },
   { to: '/activity', label: 'Activity', icon: 'log', perm: 'audit.view' },
 ];
 
@@ -52,7 +54,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="sp" />
           <SyncBadge />
         </header>
-        <main className="content" id="content"><div className="wrap">{children}</div></main>
+        <main className="content" id="content"><div className="wrap"><NotificationBanner />{children}</div></main>
         <nav className="tabbar" aria-label="Main">
           {tabs.map((n) => <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `tab ${isActive ? 'on' : ''}`}><Icon n={n.icon} />{n.label}</NavLink>)}
           {canCapture && <button className="tab big" onClick={() => void openSheet()}><span className="b"><Icon n="camera" /></span>Capture</button>}

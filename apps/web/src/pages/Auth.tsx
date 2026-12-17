@@ -46,7 +46,9 @@ export function Login() {
 
 export function Signup() {
   const { refresh } = useApp(); const nav = useNavigate();
-  const [f, setF] = useState({ companyName: '', companyKind: 'general_contractor', name: '', email: '', password: '' });
+  const [f, setF] = useState({ companyName: '', companyKind: 'general_contractor', name: '', email: '', password: '', plan: 'team' });
+  const [plans, setPlans] = useState<{ id: string; name: string; priceCents: number; maxUsers: number; storageBytes: number }[]>([]);
+  useEffect(() => { void api.publicPlans().then((r) => setPlans(r.plans)).catch(() => {}); }, []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const s = useSubmit(async () => { await api.signup(f); await refresh(); nav('/'); });
   return (
@@ -58,6 +60,17 @@ export function Signup() {
             <option value="general_contractor">General contractor</option><option value="builder">Residential builder</option><option value="subcontractor">Specialty subcontractor</option>
           </select>
         </Field>
+        {plans.length > 0 && (
+          <fieldset className="plan-pick">
+            <legend className="lbl">Plan <span className="mute small">(no payment is taken in this test version)</span></legend>
+            {plans.map((p) => (
+              <label key={p.id} className={`plan-opt ${f.plan === p.id ? 'on' : ''}`}>
+                <input type="radio" name="plan" value={p.id} checked={f.plan === p.id} onChange={set('plan')} />
+                <b>{p.name}</b><span className="small">${(p.priceCents / 100).toFixed(0)}/mo · {p.maxUsers === 1 ? '1 user' : `up to ${p.maxUsers} users`} · {Math.round(p.storageBytes / 1e9)} GB</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         <Field label="Your name"><input id="name" required autoComplete="name" value={f.name} onChange={set('name')} /></Field>
         <Field label="Email"><input id="email" type="email" required autoComplete="username" value={f.email} onChange={set('email')} /></Field>
         <Field label="Password" hint="At least 10 characters. A short phrase is easiest to remember."><input id="password" type="password" required minLength={10} autoComplete="new-password" value={f.password} onChange={set('password')} /></Field>

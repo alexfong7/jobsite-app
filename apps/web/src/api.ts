@@ -1,4 +1,7 @@
-import type { AuditEntry, Invite, Invoice, Me, Member, Photo, Project, ProjectDocument, Receipt, ScheduleItem } from '@jobsite/shared';
+import type {
+  AppNotification, AuditEntry, CalendarInspection, CompanyPlan, Inspection, InspectionTemplate, Invite, Invoice, Me, Member, Permission,
+  PermissionChangeSet, Photo, PlanCatalog, Project, ProjectDocument, Receipt, Role, ScheduleItem, StorageUsage,
+} from '@jobsite/shared';
 import type { CapturePayload, OutboxItem } from './offline/db';
 import { sha256Hex } from './offline/image';
 
@@ -53,7 +56,37 @@ export const api = {
   setRole: (uid: string, role: string) => call<{ ok: true }>('PATCH', `/api/members/${uid}`, { role }),
   removeMember: (uid: string) => call<{ ok: true }>('POST', `/api/members/${uid}/remove`, {}),
   audit: () => call<{ entries: AuditEntry[] }>('GET', '/api/audit'),
-  companyPermissions: () => call<{ permissions: string[]; resolved: Record<string, string[]> }>('GET', '/api/company/permissions'),
+  companyPermissions: () => call<{ permissions: string[]; overrides: Partial<Record<Role, PermissionChangeSet>>; resolved: Record<string, string[]> }>('GET', '/api/company/permissions'),
+  setCompanyPermissions: (b: Partial<Record<Role, PermissionChangeSet>>) => call<{ resolved: Record<string, string[]> }>('PUT', '/api/company/permissions', b),
+  memberPermissions: (uid: string) => call<{ role: Role; changes: PermissionChangeSet; roleResolved: Permission[]; resolved: Permission[] }>('GET', `/api/members/${uid}/permissions`),
+  setMemberPermissions: (uid: string, b: PermissionChangeSet) => call<{ role: Role; changes: PermissionChangeSet; roleResolved: Permission[]; resolved: Permission[] }>('PUT', `/api/members/${uid}/permissions`, b),
+
+  publicPlans: () => call<{ plans: PlanCatalog['plans'] }>('GET', '/api/plans'),
+  plan: () => call<{ current: CompanyPlan; catalog: PlanCatalog; simulated: true }>('GET', '/api/plan'),
+  setPlan: (b: { planId: string; storageAddons: Record<string, number> }) => call<{ current: CompanyPlan; usage: StorageUsage }>('PUT', '/api/plan', b),
+  storage: () => call<{ usage: StorageUsage }>('GET', '/api/storage'),
+  notifications: () => call<{ notifications: AppNotification[] }>('GET', '/api/notifications'),
+  dismissNotification: (id: string) => call<{ ok: true }>('POST', `/api/notifications/${id}/dismiss`, {}),
+  exportUrl: (pid: string, location: 'remove' | 'keep') => `/api/projects/${pid}/export?location=${location}`,
+  shareCopyUrl: (photoId: string) => `/api/photos/${photoId}/share-copy`,
+
+  inspections: (pid: string) => call<{ inspections: Inspection[] }>('GET', `/api/projects/${pid}/inspections`),
+  createInspection: (pid: string, b: unknown) => call<{ inspection: Inspection }>('POST', `/api/projects/${pid}/inspections`, b),
+  applyTemplate: (pid: string, templateId: string, ids: string[]) => call<{ added: number; inspections: Inspection[] }>('POST', `/api/projects/${pid}/inspections/apply-template`, { templateId, ids }),
+  reorderInspections: (pid: string, ids: string[]) => call<{ inspections: Inspection[] }>('PUT', `/api/projects/${pid}/inspections/order`, { ids }),
+  updateInspection: (id: string, b: unknown) => call<{ inspection: Inspection }>('PATCH', `/api/inspections/${id}`, b),
+  deleteInspection: (id: string) => call<{ ok: true }>('DELETE', `/api/inspections/${id}`),
+  restoreInspection: (id: string) => call<{ inspection: Inspection }>('POST', `/api/inspections/${id}/restore`, {}),
+  recordResult: (id: string, b: unknown) => call<{ inspection: Inspection }>('POST', `/api/inspections/${id}/results`, b),
+  updateResult: (id: string, b: unknown) => call<{ inspection: Inspection }>('PATCH', `/api/inspection-results/${id}`, b),
+  attachInspectionFile: async (id: string, fid: string, kind: 'photo' | 'report', file: File, preview?: Blob) =>
+    upload<{ inspection: Inspection }>(`/api/inspections/${id}/files/${fid}`, { kind, fileName: file.name, sha256: await sha256Hex(file) }, preview ? { file, preview } : { file }),
+  deleteInspectionFile: (id: string) => call<{ inspection: Inspection }>('DELETE', `/api/inspection-files/${id}`),
+  inspectionTemplates: () => call<{ starter: InspectionTemplate[]; company: InspectionTemplate[] }>('GET', '/api/inspection-templates'),
+  createTemplate: (b: unknown) => call<{ template: InspectionTemplate }>('POST', '/api/inspection-templates', b),
+  saveAsTemplate: (pid: string, b: unknown) => call<{ template: InspectionTemplate }>('POST', `/api/projects/${pid}/inspections/save-template`, b),
+  updateTemplate: (id: string, b: unknown) => call<{ template: InspectionTemplate }>('PATCH', `/api/inspection-templates/${id}`, b),
+  deleteTemplate: (id: string) => call<{ ok: true }>('DELETE', `/api/inspection-templates/${id}`),
 
   receipts: (f: Record<string, string> = {}) => call<{ receipts: Receipt[] }>('GET', `/api/receipts?${qs(f)}`),
   receipt: (id: string) => call<{ receipt: Receipt }>('GET', `/api/receipts/${id}`),
@@ -69,7 +102,7 @@ export const api = {
   attachInvoiceFile: async (id: string, file: File) =>
     upload<{ invoice: Invoice }>(`/api/invoices/${id}/file`, { fileName: file.name, sha256: await sha256Hex(file) }, { file }),
 
-  schedule: (f: Record<string, string>) => call<{ items: ScheduleItem[] }>('GET', `/api/schedule?${qs(f)}`),
+  schedule: (f: Record<string, string>) => call<{ items: ScheduleItem[]; inspections: CalendarInspection[] }>('GET', `/api/schedule?${qs(f)}`),
   createScheduleItem: (b: unknown) => call<{ item: ScheduleItem }>('POST', '/api/schedule', b),
   updateScheduleItem: (id: string, b: unknown) => call<{ item: ScheduleItem }>('PATCH', `/api/schedule/${id}`, b),
   deleteScheduleItem: (id: string) => call<{ ok: true }>('DELETE', `/api/schedule/${id}`),

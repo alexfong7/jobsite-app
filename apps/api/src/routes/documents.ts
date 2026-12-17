@@ -4,6 +4,7 @@ import type { ProjectDocument } from '@jobsite/shared';
 import { z } from 'zod';
 import type { Db, Tx } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
+import { checkStorageAlerts } from '../lib/plan.js';
 import { conflict, HttpError, notFound, parse, requirePerm, uuidParam } from '../lib/http.js';
 import { isWebImage, MB, readUpload, safeFileName, sha256Hex, sniffFile } from '../lib/upload.js';
 import type { ObjectStore } from '../storage/index.js';
@@ -76,6 +77,7 @@ export function documentRoutes(app: FastifyInstance, db: Db, store: ObjectStore)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
         [id, a.companyId, pid, meta.title, meta.category, safeFileName(meta.fileName), key, kind.type, file.length, digest, a.userId]);
       reply.status(ins.rowCount ? 201 : 200);
+      await checkStorageAlerts(tx);
       return { document: await toDoc(store, await load(tx, id)) };
     });
   });
@@ -97,6 +99,7 @@ export function documentRoutes(app: FastifyInstance, db: Db, store: ObjectStore)
     return withTx(db, a, async (tx) => {
       await load(tx, id);
       await tx.query('UPDATE documents SET deleted_at = now() WHERE id = $1', [id]);
+      await checkStorageAlerts(tx);
       return { ok: true };
     });
   });
@@ -107,6 +110,7 @@ export function documentRoutes(app: FastifyInstance, db: Db, store: ObjectStore)
     return withTx(db, a, async (tx) => {
       await load(tx, id, true);
       await tx.query('UPDATE documents SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL', [id]);
+      await checkStorageAlerts(tx);
       return { document: await toDoc(store, await load(tx, id)) };
     });
   });

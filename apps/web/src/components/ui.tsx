@@ -11,7 +11,7 @@ const P: Record<string, string> = {
   receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3', invoice: 'M6 3h9l4 4v14H6zM14 3v5h5M12 11v7M14.5 12.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 1.9s1.1 1.6 2.5 1.8 2.5.8 2.5 1.9-1.1 1.9-2.5 1.9c-1 0-2-.5-2.5-1.5',
   calendar: 'M4 6h16v15H4zM4 10h16M8 3v5M16 3v5', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z', doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6', more: 'M5 12h.01M12 12h.01M19 12h.01',
-  download: 'M12 4v12M7 11l5 5 5-5M5 20h14', lock: 'M6 11h12v10H6zM8 11V7a4 4 0 018 0v4', paperclip: 'M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7',
+  download: 'M12 4v12M7 11l5 5 5-5M5 20h14', storage: 'M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01', clip: 'M9 4h6v3H9zM6 5.5H5V21h14V5.5h-1M8.5 13l2.5 2.5 4.5-5', lock: 'M6 11h12v10H6zM8 11V7a4 4 0 018 0v4', paperclip: 'M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7',
 };
 export function Icon({ n, className = '' }: { n: keyof typeof P | string; className?: string }) {
   return <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={P[n] || ''} /></svg>;

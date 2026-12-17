@@ -1,4 +1,4 @@
-# Architecture (milestone 3)
+# Architecture (milestone 4)
 
 ## Pieces
 
@@ -20,9 +20,10 @@ more than one company. Sharing records *between* a GC and a sub is not built; ea
 
 Owner, Office and Field are names for sets of permissions (`packages/shared/src/roles.ts`). The server checks
 permissions, never role names. Each company row can store changes to a role's set (`companies.role_permissions`),
-applied on every request. An API to change them exists and is tested; the screen to edit them is not built yet
-(the Team page shows the current table). Owners can never lose team management or settings, so a company cannot
-lock itself out. New roles later mean a new entry, not new checks throughout the code.
+and each membership can store changes for one person (`memberships.permissions`). Both are applied on every request:
+role defaults, then company changes, then the person's changes (`resolvePermissions`). Owners edit both on the Team
+page. Owners can never lose team management, company settings or plan management, and those can never be granted to
+Office or Field, so a company cannot lock itself out. New roles later mean a new entry, not new checks in the code.
 
 ## Sign-in, and changing provider later
 
@@ -35,6 +36,30 @@ add a `user_identities` table (provider, provider's user id → our user id), ve
 sign-in routes, then create the same session as now. Projects, photos, receipts, permissions and the audit log do
 not change. Existing users are matched by verified email on first sign-in. This is an evaluation item before pilots
 (see decisions).
+
+## Plans and storage
+
+Plans, storage add-ons and feature add-ons are rows (`plans`, `storage_addons`, `feature_addons`), so prices, user
+limits and allowances change without code. A company has a plan, a count of each storage add-on and a list of
+feature add-ons. `apps/api/src/lib/plan.ts` computes the allowance and the bytes used (original files only, in all
+projects including archived, excluding removed items, previews and thumbnails). After any change to stored files,
+`checkStorageAlerts` compares use with 80/95/100% and writes a notification when a level is crossed upward; the
+level drops when use drops. Nothing is blocked, charged or deleted automatically. Billing is simulated.
+
+## Inspections
+
+`inspections` (one row per checklist item, ordered by `position`), `inspection_results` (one row per visit, numbered
+by `attempt`, with corrections as JSON), `inspection_files` (reports and photos) and `inspection_templates`
+(company templates; starter templates live in code in `packages/shared/src/inspectionTemplates.ts`). Every table has
+row-level security, versioning and the activity log trigger, and composite foreign keys keep everything inside one
+company. Applying a template uses ids made in the browser, so a double tap cannot add a checklist twice.
+
+## Export and location data
+
+`GET /api/projects/:id/export` streams a zip: originals, CSV per record type (with spreadsheet formula injection
+neutralised), `project.json`, `activity.csv` and a README. With location removal (the default), GPS is blanked in
+JPEG EXIF and EXIF/XMP chunks are dropped from PNG and WebP; HEIC is replaced by its JPEG preview. Originals in
+storage are never modified. `GET /api/photos/:id/share-copy` gives one picture without location.
 
 ## Files
 
@@ -57,6 +82,9 @@ key and seals each capture with AES-GCM. On sign-out the key is deleted; when so
 keys are deleted. So the next person on a shared phone cannot open, see or upload another person's captures; they
 wait, sealed, until their owner signs in again. The upload badge shows **Pending**, **Failed** (with Retry) and
 **Uploaded** (the last 7 days).
+
+Keys are versioned (`DEVICE_KEY_ID`, `DEVICE_KEY_PREVIOUS`). Each capture records the key id that sealed it, and the
+phone re-seals waiting captures with the current key at sign-in. See `docs/runbooks/device-key-rotation.md`.
 
 ## Data safety
 
@@ -86,9 +114,10 @@ wait, sealed, until their owner signs in again. The upload badge shows **Pending
 
 ## Simulated or not yet real
 
-- **Email:** invite links are shown on screen to copy and send. No email is sent, because no email service is approved.
+- **Email:** invite links are shown on screen to copy and send. Storage alert emails are only logged (`[simulated email]`). No email service is approved.
+- **Billing:** plan and storage changes are recorded but nothing is charged; the app labels this "Simulated".
 - **Storage:** local disk. The S3 driver is untested against a real service.
 - **Demo photos, receipts and PDFs:** generated, labelled fictional in the seed script and on the PDFs.
 - **Receipt reading (text extraction):** not built. There is an adapter (`apps/api/src/receipts/reader.ts`) with only a "none" setting; a paid provider can be plugged in later as an add-on.
 - **Real-device testing:** not done; checklist in docs/device-testing.md.
-- **Hosting:** none. Everything runs on your computer.
+- **Hosting:** none. Everything runs on your computer. Provider research: docs/providers.md.

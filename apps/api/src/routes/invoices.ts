@@ -4,6 +4,7 @@ import type { Invoice } from '@jobsite/shared';
 import { z } from 'zod';
 import type { Db, Tx } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
+import { checkStorageAlerts } from '../lib/plan.js';
 import { conflict, HttpError, notFound, parse, requirePerm, uuidParam } from '../lib/http.js';
 import { MB, readUpload, safeFileName, sha256Hex, sniffFile } from '../lib/upload.js';
 import type { ObjectStore } from '../storage/index.js';
@@ -98,6 +99,11 @@ export function invoiceRoutes(app: FastifyInstance, db: Db, store: ObjectStore) 
       let paidDate = b.paidDate;
       if (b.status === 'paid' && cur.status !== 'paid' && paidDate === undefined) paidDate = new Date().toISOString().slice(0, 10);
       if (b.status && b.status !== 'paid' && cur.status === 'paid') paidDate = null;
+      // Authorised people (invoice.manage) may correct the payment date of a paid invoice.
+      const willBePaid = (b.status ?? cur.status) === 'paid';
+      if (paidDate && !willBePaid) throw new HttpError(400, 'A payment date can only be set on a paid invoice', 'invalid');
+      if (paidDate && paidDate > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) throw new HttpError(400, 'The payment date cannot be in the future', 'invalid');
+      if (willBePaid && paidDate === null) throw new HttpError(400, 'A paid invoice needs a payment date', 'invalid');
       const cols: Record<string, unknown> = {
         project_id: b.projectId, vendor: b.vendor, invoice_number: b.invoiceNumber, invoice_date: b.invoiceDate, due_date: b.dueDate,
         amount_cents: b.amountCents, notes: b.notes, status: b.status, paid_date: paidDate,
@@ -131,6 +137,7 @@ export function invoiceRoutes(app: FastifyInstance, db: Db, store: ObjectStore) 
     return withTx(db, a, async (tx) => {
       await tx.query(`UPDATE invoices SET file_key = $1, file_name = $2, file_type = $3, file_bytes = $4, file_sha256 = $5 WHERE id = $6`,
         [key, safeFileName(m.fileName), kind.type, file.length, digest, id]);
+      await checkStorageAlerts(tx);
       return { invoice: await toInvoice(store, await load(tx, id)) };
     });
   });
@@ -141,6 +148,7 @@ export function invoiceRoutes(app: FastifyInstance, db: Db, store: ObjectStore) 
     return withTx(db, a, async (tx) => {
       await load(tx, id);
       await tx.query('UPDATE invoices SET deleted_at = now() WHERE id = $1', [id]);
+      await checkStorageAlerts(tx);
       return { ok: true };
     });
   });
@@ -152,6 +160,7 @@ export function invoiceRoutes(app: FastifyInstance, db: Db, store: ObjectStore) 
       const r = (await tx.query('SELECT id FROM invoices WHERE id = $1', [id])).rows[0];
       if (!r) throw notFound('Invoice not found');
       await tx.query('UPDATE invoices SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL', [id]).catch((e) => { throw duplicate(e); });
+      await checkStorageAlerts(tx);
       return { invoice: await toInvoice(store, await load(tx, id)) };
     });
   });

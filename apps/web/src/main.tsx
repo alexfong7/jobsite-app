@@ -15,6 +15,7 @@ import { ProjectPage } from './pages/ProjectPage';
 import { Home, Projects } from './pages/Projects';
 import { Activity, Team } from './pages/Team';
 import { Invoices, InvoicesPrint } from './pages/Invoices';
+import { StoragePage } from './pages/Storage';
 import { Receipts, ReceiptsPrint } from './pages/Receipts';
 import { LookaheadPrint, Schedule } from './pages/Schedule';
 import { AppProvider, useApp } from './state';
@@ -56,6 +57,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/schedule" element={<Authed><Schedule /></Authed>} />
           <Route path="/receipts" element={<Authed><Receipts /></Authed>} />
           <Route path="/invoices" element={<Authed><Invoices /></Authed>} />
+          <Route path="/storage" element={<Authed><StoragePage /></Authed>} />
           <Route path="/print/receipts" element={<Bare><ReceiptsPrint /></Bare>} />
           <Route path="/print/invoices" element={<Bare><InvoicesPrint /></Bare>} />
           <Route path="/print/lookahead" element={<Bare><LookaheadPrint /></Bare>} />

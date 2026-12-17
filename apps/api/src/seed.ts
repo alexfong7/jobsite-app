@@ -124,15 +124,15 @@ async function main() {
   const app = await buildApp(cfg);
   const origin = { origin: cfg.publicOrigin };
 
-  const call = async (cookie: string, method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, ok = [200, 201]) => {
+  const call = async (cookie: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: object, ok = [200, 201]) => {
     const res = await app.inject({ method, url, headers: { ...H, ...origin, cookie }, payload: payload as any });
     if (!ok.includes(res.statusCode)) throw new Error(`${method} ${url} -> ${res.statusCode} ${res.body}`);
     return res.json();
   };
   const sid = (res: { headers: Record<string, unknown> }) => { const sc = res.headers['set-cookie']; return String(Array.isArray(sc) ? sc[0] : sc).split(';')[0]!; };
 
-  async function signup(companyName: string, companyKind: string, name: string, email: string) {
-    const res = await app.inject({ method: 'POST', url: '/api/auth/signup', headers: { ...H, ...origin }, payload: { companyName, companyKind, name, email, password: DEMO_PASSWORD } });
+  async function signup(companyName: string, companyKind: string, name: string, email: string, plan = 'team') {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/signup', headers: { ...H, ...origin }, payload: { companyName, companyKind, name, email, password: DEMO_PASSWORD, plan } });
     if (res.statusCode === 409) { console.log(`Demo data is already loaded (${email} exists). Run "npm run db:reset" first to start over.`); await app.close(); process.exit(0); }
     if (res.statusCode !== 201) throw new Error(`signup ${res.statusCode} ${res.body}`);
     return sid(res);
@@ -229,7 +229,7 @@ async function main() {
   // Schedule: last week, this week and the next three, so the month view and lookahead have content.
   const sch = [
     [alder, 'Roof sheathing', -6, -4, 'Framing crew', mateoId, 'done'], [alder, 'Rough electrical', -1, 2, 'Brightline Electric', null, 'in_progress'],
-    [alder, 'Rough plumbing', 1, 3, 'Hillside Plumbing', null, 'planned'], [alder, 'Framing inspection', 4, 4, 'City inspector', kimId, 'planned'],
+    [alder, 'Rough plumbing', 1, 3, 'Hillside Plumbing', null, 'planned'],
     [alder, 'Insulation', 7, 8, 'Warmline Insulation', null, 'planned'], [alder, 'Drywall hang', 9, 13, 'Summit Drywall', null, 'planned'],
     [marsh, 'Cabinet delivery', 0, 0, 'Supplier', mateoId, 'planned'], [marsh, 'Cabinet install', 1, 4, 'Finish crew', mateoId, 'planned'],
     [marsh, 'Countertop template', 6, 6, 'Stoneworks', null, 'planned'], [marsh, 'Countertop install', 14, 14, 'Stoneworks', null, 'planned'],
@@ -248,13 +248,62 @@ async function main() {
   await doc(kim, marsh, 'Cabinet selections', 'Specs & selections', ['Shaker, painted white', 'Hardware: brushed brass']);
   await doc(kim, oak, 'Tile layout', 'Plans', ['Floor: 12x24 porcelain, 1/3 offset', 'Shower: 3x12 vertical stack']);
 
+  // Inspections: start from the free templates, then record what happened, like a real job.
+  const templates = (await call(kim, 'GET', '/api/inspection-templates')).starter as { id: string; items: unknown[] }[];
+  async function applyTemplate(cookie: string, projectId: string, templateId: string) {
+    const t = templates.find((x) => x.id === templateId)!;
+    return (await call(cookie, 'POST', `/api/projects/${projectId}/inspections/apply-template`, { templateId, ids: t.items.map(() => randomUUID()) })).inspections as { id: string; name: string; version: number }[];
+  }
+  const city = { inspectorOrg: 'City Building Dept. (fictional)', inspectorContact: 'Inspection line 555-0100' };
+  const find = (list: { id: string; name: string; version: number }[], name: string) => list.find((x) => x.name.startsWith(name))!;
+  const setI = async (cookie: string, i: { id: string; version: number }, body: object) => (await call(cookie, 'PATCH', `/api/inspections/${i.id}`, { ...body, version: i.version })).inspection;
+  const result = async (cookie: string, id: string, ago: number, res: string, inspectorName: string, notes = '', corrections: string[] = []) =>
+    (await call(cookie, 'POST', `/api/inspections/${id}/results`, { id: randomUUID(), inspectedOn: isoDate(daysAgo(ago)), result: res, inspectorName, notes, corrections: corrections.map((text, n) => ({ id: `c${n + 1}`, text, done: false })) })).inspection;
+
+  let adu = await applyTemplate(kim, alder, 'starter-adu');
+  for (const [name, ago, who] of [['Pre-construction', 40, 'Kim Tanaka'], ['Setbacks', 34, 'R. Alvarez'], ['Footing', 28, 'R. Alvarez'], ['Under-slab', 24, 'R. Alvarez']] as const) {
+    const i = find(adu, name);
+    await setI(kim, i, { ...(name === 'Pre-construction' ? {} : city), responsibleId: kimId });
+    await result(kim, i.id, ago, 'pass', who, name === 'Footing' ? 'Rebar spacing OK. Hold-downs placed per plan.' : '');
+  }
+  // Framing: scheduled in four days, Kim responsible, Mateo meets the inspector.
+  await setI(kim, find(adu, 'Framing'), { ...city, scheduledDate: isoDate(daysAgo(-4)), scheduledWindow: 'AM', responsibleId: mateoId, reference: 'Request #48213 (fictional)' });
+  // Rough electrical failed with corrections; the reinspection is booked.
+  let re = find(adu, 'Rough electrical');
+  re = await setI(kim, re, { ...city, responsibleId: kimId });
+  const failed = await result(mateo, re.id, 2, 'fail', 'R. Alvarez', 'Two items to fix before cover.', ['Add nail plates where cable is within 1-1/4" of stud face (kitchen wall)', 'Label sub-panel circuits']);
+  await call(mateo, 'PATCH', `/api/inspection-results/${failed.results[0].id}`, { corrections: [{ id: 'c1', text: failed.results[0].corrections[0].text, done: true }, { id: 'c2', text: failed.results[0].corrections[1].text, done: false }], version: failed.results[0].version });
+  await setI(kim, { id: re.id, version: (await call(kim, 'GET', `/api/projects/${alder}/inspections`)).inspections.find((x: any) => x.id === re.id).version }, { scheduledDate: isoDate(daysAgo(-1)), scheduledWindow: '8-10 am' });
+  // A special inspection and an internal QC walk the company added itself.
+  await call(kim, 'POST', `/api/projects/${alder}/inspections`, { id: randomUUID(), name: 'Structural steel beam connection', kind: 'special', inspectorOrg: 'Coastline Testing Lab (fictional)', scheduledDate: isoDate(daysAgo(-6)), responsibleId: kimId });
+  // Attach the footing inspection card (PDF) and a photo to their inspections.
+  const footing = find(adu, 'Footing');
+  const card = pdf('Inspection record - footing', ['Result: APPROVED', 'Inspector: R. Alvarez (fictional)', 'FICTIONAL DEMO DOCUMENT']);
+  await putFiles(kim, `/api/inspections/${footing.id}/files/${randomUUID()}`, { kind: 'report', fileName: 'footing-inspection-card.pdf', sha256: sha(card) }, { file: card });
+  const nailPhoto = scene(seed++, 1200, 900);
+  await putFiles(mateo, `/api/inspections/${re.id}/files/${randomUUID()}`, { kind: 'photo', fileName: 'nail-plates-installed.png', sha256: sha(nailPhoto) }, { file: nailPhoto, preview: scene(seed - 1, 800, 600) });
+  // Save the ADU list as the company's own template.
+  await call(kim, 'POST', `/api/projects/${alder}/inspections/save-template`, { id: randomUUID(), name: 'Ridgeline ADU standard', description: 'Our usual ADU sequence, with the steel beam special inspection.' });
+
+  const rem = await applyTemplate(kim, marsh, 'starter-remodel');
+  await result(kim, find(rem, 'Demolition').id, 18, 'pass', 'Kim Tanaka');
+  await result(kim, find(rem, 'Rough plumbing').id, 9, 'pass', 'D. Chen');
+  await result(kim, find(rem, 'Rough electrical').id, 9, 'partial', 'D. Chen', 'Kitchen approved; laundry circuit to be re-inspected.', ['Laundry circuit: GFCI protection']);
+  await setI(kim, find(rem, 'Insulation'), { ...city, scheduledDate: isoDate(daysAgo(-2)), responsibleId: mateoId });
+  adu = [];
+
+  // One person's permissions adjusted: Mateo is a lead carpenter and may change the schedule.
+  await call(jordan, 'PUT', `/api/members/${mateoId}/permissions`, { grant: ['schedule.manage'] });
+
   // Company 2: a subcontractor, to show that companies never see each other's data.
-  const sam = await signup('Brightline Electric', 'subcontractor', 'Sam Okafor', 'sam@brightline.example');
+  const sam = await signup('Brightline Electric', 'subcontractor', 'Sam Okafor', 'sam@brightline.example', 'solo');
   const { project: bp } = await call(sam, 'POST', '/api/projects', { id: randomUUID(), name: 'Pine Ridge Panel Upgrade', client: 'Morgan Lee', address: '12 Pine Ridge Way (fictional)', type: 'Repair / service', status: 'active', startDate: isoDate(daysAgo(5)) });
   await photo(sam, bp.id, 'Electrical', 'Old 100 A panel before swap', daysAgo(4));
   // A specialty subcontractor runs its own company: its own jobs, schedule, receipts and bills.
   await call(sam, 'POST', '/api/schedule', { id: randomUUID(), projectId: bp.id, title: 'Utility disconnect and panel swap', startDate: isoDate(daysAgo(-2)), endDate: isoDate(daysAgo(-2)), crew: 'Sam + apprentice' });
   await receipt(sam, { projectId: bp.id, vendor: 'Pacific Electric Supply', amountCents: 1124_60, category: 'Materials', receiptDate: isoDate(daysAgo(3)) });
+  const el = (await call(sam, 'POST', `/api/projects/${bp.id}/inspections/apply-template`, { templateId: 'starter-electrical', ids: templates.find((t) => t.id === 'starter-electrical')!.items.map(() => randomUUID()) })).inspections;
+  await call(sam, 'PATCH', `/api/inspections/${el.find((x: any) => x.name.startsWith('Service')).id}`, { scheduledDate: isoDate(daysAgo(-3)), inspectorOrg: 'County Electrical (fictional)', version: 1 });
   await call(sam, 'POST', '/api/invoices', { id: randomUUID(), vendor: 'Pacific Electric Supply', invoiceNumber: 'PES-30092', projectId: bp.id, amountCents: 2240_00, dueDate: isoDate(daysAgo(-20)) });
 
   await app.close();
@@ -264,7 +313,7 @@ Demo data loaded. All of it is fictional.
   Ridgeline Builders  owner  jordan@ridgeline.example
                       office kim@ridgeline.example
                       field  mateo@ridgeline.example
-  Brightline Electric owner  sam@brightline.example   (separate company)
+  Brightline Electric owner  sam@brightline.example   (separate company, Solo plan)
 `);
 }
 

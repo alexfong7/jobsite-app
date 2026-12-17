@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { companyTerms, PHOTO_TAGS, type Photo, type Project } from '@jobsite/shared';
 import { api, ApiError } from '../api';
 import { CaptureButton } from '../components/Capture';
 import { Empty, Field, fmtBytes, fmtDate, fmtWhen, Icon, Modal } from '../components/ui';
 import { PendingThumb } from '../components/Pending';
 import { DocumentsSection } from './Documents';
+import { InspectionsSection } from './Inspections';
+import { ExportProject } from './Storage';
 import { ReceiptsList } from './Receipts';
 import { ProjectSchedule } from './Schedule';
 import { useApp, useCached, useQueue } from '../state';
@@ -14,7 +16,11 @@ import { colorFor, ProjectForm } from './Projects';
 export function ProjectPage() {
   const { id = '' } = useParams();
   const { can, toast, me } = useApp();
-  const [tab, setTab] = useState<'photos' | 'docs' | 'receipts' | 'schedule'>('photos');
+  const [sp, setSp] = useSearchParams();
+  type Tab = 'photos' | 'docs' | 'receipts' | 'schedule' | 'inspections';
+  const tab = (['photos', 'docs', 'receipts', 'schedule', 'inspections'].includes(sp.get('tab') ?? '') ? sp.get('tab') : 'photos') as Tab;
+  const setTab = (t: Tab) => setSp(t === 'photos' ? {} : { tab: t }, { replace: true });
+  const [exporting, setExporting] = useState(false);
   const proj = useCached(`project:${id}`, () => api.project(id), [id]);
   const p = proj.data?.project;
   const [editing, setEditing] = useState(false);
@@ -42,19 +48,22 @@ export function ProjectPage() {
         <div className="tools">
           <CaptureButton project={p} />
           {can('project.edit') && p.status !== 'archived' && <button className="btn" onClick={() => setEditing(true)}><Icon n="edit" />Edit</button>}
+          {can('project.export') && <button className="btn" onClick={() => setExporting(true)}><Icon n="download" />Export</button>}
           {can('project.archive') && <button className="btn" onClick={() => setConfirmArchive(true)}><Icon n={p.status === 'archived' ? 'restore' : 'archive'} />{p.status === 'archived' ? 'Restore' : 'Archive'}</button>}
         </div>
       </div>
       {proj.stale && <div className="note">Offline: project details from your last visit.</div>}
       <div className="seg" role="tablist">
-        {([['photos', 'Photos'], ['docs', 'Documents'], ['receipts', 'Receipts'], ['schedule', 'Schedule']] as const)
-          .filter(([k]) => (k === 'docs' ? can('doc.view') : k === 'receipts' ? can('receipt.view.own') : k === 'schedule' ? can('schedule.view') : true))
+        {([['photos', 'Photos'], ['inspections', 'Inspections'], ['docs', 'Documents'], ['receipts', 'Receipts'], ['schedule', 'Schedule']] as const)
+          .filter(([k]) => (k === 'docs' ? can('doc.view') : k === 'receipts' ? can('receipt.view.own') : k === 'schedule' ? can('schedule.view') : k === 'inspections' ? can('inspection.view') : true))
           .map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {tab === 'photos' && <PhotoSection project={p} onCountChange={() => void proj.reload()} />}
       {tab === 'docs' && <DocumentsSection project={p} />}
       {tab === 'receipts' && <ReceiptsList fixedProject={p} />}
       {tab === 'schedule' && <ProjectSchedule project={p} />}
+      {tab === 'inspections' && <InspectionsSection project={p} openId={sp.get('i')} />}
+      {exporting && <ExportProject project={p} onClose={() => setExporting(false)} />}
       {editing && <ProjectForm project={p} onClose={() => setEditing(false)} onSaved={(np) => proj.setData({ project: np })} />}
       {confirmArchive && (
         <Modal title={p.status === 'archived' ? `Restore ${p.name}?` : `Archive ${p.name}?`} onClose={() => setConfirmArchive(false)}>
@@ -150,7 +159,8 @@ function PhotoViewer({ photo, onClose, onChanged, onRestored }: { photo: Photo; 
       ) : photo.caption && <p>{photo.caption}</p>}
       <div className="acts spread">
         <div className="tools">
-          <a className="btn" href={photo.originalUrl} title="The file exactly as the camera made it"><Icon n="download" />Original{photo.bytes ? ` (${fmtBytes(photo.bytes)})` : ''}</a>
+          <a className="btn" href={photo.originalUrl} title="The file exactly as the camera made it, including its location if the camera recorded one"><Icon n="download" />Original{photo.bytes ? ` (${fmtBytes(photo.bytes)})` : ''}</a>
+          <a className="btn" href={api.shareCopyUrl(photo.id)} title="For sending outside the company: the location is removed"><Icon n="download" />Copy to share (no location)</a>
           {canDelete && <button className="btn" onClick={() => void remove()}><Icon n="trash" />Remove</button>}
         </div>
         {canEdit && <button className="btn pri" disabled={!dirty} onClick={() => void save()}>Save changes</button>}

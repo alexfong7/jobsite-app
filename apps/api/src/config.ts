@@ -30,6 +30,10 @@ export interface Config {
   databaseAdminUrl: string;
   fileSigningSecret: string;
   deviceKeySecret: string;
+  /** Id of deviceKeySecret. Change it whenever the secret changes (see docs/runbooks/device-key-rotation.md). */
+  deviceKeyId: string;
+  /** Earlier secrets still accepted during a rotation, newest first. */
+  deviceKeysPrevious: { id: string; secret: string }[];
   publicOrigin: string;
   port: number;
   storage:
@@ -49,6 +53,14 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   if (env === 'production' && secret.length < 32) throw new Error('FILE_SIGNING_SECRET must be at least 32 characters');
   const deviceKeySecret = get('DEVICE_KEY_SECRET');
   if (env === 'production' && deviceKeySecret.length < 32) throw new Error('DEVICE_KEY_SECRET must be at least 32 characters');
+  const deviceKeyId = process.env.DEVICE_KEY_ID || 'k1';
+  // DEVICE_KEY_PREVIOUS="k1:old-secret,k0:older-secret"
+  const deviceKeysPrevious = (process.env.DEVICE_KEY_PREVIOUS || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const i = x.indexOf(':');
+    if (i < 1) throw new Error('DEVICE_KEY_PREVIOUS entries must look like id:secret');
+    return { id: x.slice(0, i), secret: x.slice(i + 1) };
+  });
+  if (deviceKeysPrevious.some((k) => k.id === deviceKeyId)) throw new Error('DEVICE_KEY_PREVIOUS must not reuse the current DEVICE_KEY_ID');
   const driver = (process.env.STORAGE_DRIVER || 'local') as 'local' | 's3';
   const cfg: Config = {
     env,
@@ -56,6 +68,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     databaseAdminUrl: get('DATABASE_ADMIN_URL'),
     fileSigningSecret: secret,
     deviceKeySecret,
+    deviceKeyId,
+    deviceKeysPrevious,
     publicOrigin: process.env.PUBLIC_ORIGIN || 'http://localhost:5173',
     port: Number(process.env.API_PORT || 8787),
     storage:

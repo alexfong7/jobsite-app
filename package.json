@@ -2,7 +2,7 @@
   "name": "jobsite-app",
   "private": true,
   "version": "0.1.0",
-  "description": "Construction field app for small contractors (working name). Milestone 3: receipts, incoming invoices, schedule, documents.",
+  "description": "BuildTandem (working name): field and office app for contractors and subcontractors.",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -23,7 +23,8 @@
     "build": "npm run build -w apps/web && npm run typecheck",
     "typecheck": "tsc -p packages/shared && tsc -p apps/api && tsc -p apps/web",
     "test": "npm run test -w apps/api && npm run test -w apps/web",
-    "e2e": "playwright test --trace off"
+    "e2e": "playwright test --trace off",
+    "icons": "node scripts/icons.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
