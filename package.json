@@ -24,7 +24,9 @@
     "typecheck": "tsc -p packages/shared && tsc -p apps/api && tsc -p apps/web",
     "test": "npm run test -w apps/api && npm run test -w apps/web",
     "e2e": "playwright test --trace off",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "test:s3": "bash scripts/test-s3.sh",
+    "e2e:staging": "playwright test --trace off --config e2e/staging.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

@@ -14,8 +14,11 @@ export interface RequestContext {
   inviteTokenHash?: string;
 }
 
-export function createPool(url: string): Db {
-  const pool = new pg.Pool({ connectionString: url, max: 10, idleTimeoutMillis: 30_000 });
+/** TLS settings for PostgreSQL. 'off' is for a private network (Render's internal address, local). Otherwise certificates are verified. */
+export const pgSsl = (mode: 'off' | 'require' | 'verify' = 'off') => (mode === 'off' ? undefined : { rejectUnauthorized: true });
+
+export function createPool(url: string, ssl: 'off' | 'require' | 'verify' = 'off'): Db {
+  const pool = new pg.Pool({ connectionString: url, ssl: pgSsl(ssl), max: 10, idleTimeoutMillis: 30_000 });
   // An idle connection dropped by the database (restart, failover) must not crash the server;
   // the pool discards it and opens a new one on the next request.
   pool.on('error', (err) => { console.error(`database connection lost: ${err.message}`); });

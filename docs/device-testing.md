@@ -44,6 +44,23 @@ Record: phone model, OS version, browser, date, tester.
 
 Report anything unexpected with a screenshot of the badge's detail panel (tap the badge).
 
+## Staging tests (hosted, after the founder checklist)
+
+These need the staging address and real phones. Install the app to the home screen first:
+- iPhone: Safari → Share → **Add to Home Screen**.
+- Android: Chrome → ⋮ → **Install app**.
+Then open it from the icon. Use test data only.
+
+| # | Step | Expected | iPhone | Android |
+|---|---|---|---|---|
+| S1 | From the home-screen app, tap **Continue to sign in**, sign in on the WorkOS page | You come back **into the installed app**, signed in. If it ends in Safari instead, or says "Sign-in took too long", note it: this is the main iPhone risk | | |
+| S2 | Open the invite link (sent by email or message) on the phone; continue with the invited email | Joined with the invited role. With a different email: "This invite was sent to a different email address" | | |
+| S3 | Airplane mode on, close the app fully, reopen from the icon | The app opens and shows the last projects ("Offline: showing projects from your last visit") | | |
+| S4 | Still offline: take 3 photos and a receipt, close the app, reopen, turn signal on | All 4 upload once each; photos show on the computer | | |
+| S5 | Shared phone: with 1 photo pending, **Sign out → Sign out anyway**, then sign in as someone else | You must enter the other person's sign-in (WorkOS did not remember the first person); the pending photo is not visible and does not upload under the second person | | |
+| S6 | First person signs back in on that phone | The pending photo uploads under the first person | | |
+| S7 | Open a photo on the computer, copy its image address, open it 20 minutes later in a private window | The link no longer works (signed links expire) | | |
+
 ## Known limit to evaluate later: iPhone background upload
 
 Web apps on iPhone cannot upload in the background. If someone takes photos and locks the phone or switches apps,

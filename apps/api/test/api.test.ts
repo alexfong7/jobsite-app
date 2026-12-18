@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { api, cookieFrom, fakeJpeg, H, makeApp, newProject, resetDb, signup, TEST_DB, uploadPhoto, type App } from './helpers.js';
+import { api, cookieFrom, fakeJpeg, H, makeApp, newProject, resetDb, signup, TEST_DB, uploadPhoto, type App, openFile, forgeSignature } from './helpers.js';
 
 let app: App;
 beforeAll(async () => { await resetDb(); app = await makeApp(); });
@@ -149,11 +149,13 @@ describe('photos', () => {
     const p = await newProject(app, cookie);
     const { image } = await uploadPhoto(app, cookie, p.id, { image: fakeJpeg(5000) });
     const photo = (await api(app, cookie).get(`/api/projects/${p.id}/photos`)).json().photos[0];
-    const ok = await app.inject({ method: 'GET', url: photo.originalUrl });
+    const ok = await openFile(app, photo.originalUrl);
     expect(ok.statusCode).toBe(200);
     expect(ok.rawPayload.equals(image)).toBe(true);
-    expect((await app.inject({ method: 'GET', url: photo.originalUrl.replace(/s=[^&]+/, 's=forged') })).statusCode).toBe(403);
-    expect((await app.inject({ method: 'GET', url: photo.originalUrl.replace(/e=\d+/, 'e=1') })).statusCode).toBe(403);
+    expect([400, 403]).toContain((await openFile(app, forgeSignature(photo.originalUrl))).statusCode);
+    // Expired: local links carry e=<expiry>; S3 links carry their signing time and lifetime.
+    const expired = photo.originalUrl.replace(/e=\d+/, 'e=1').replace(/X-Amz-Date=\d{8}T\d{6}Z/, 'X-Amz-Date=20200101T000000Z');
+    expect([400, 403]).toContain((await openFile(app, expired)).statusCode);
   });
 
   it('searches captions and filters by tag', async () => {

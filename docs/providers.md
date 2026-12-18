@@ -1,6 +1,7 @@
 # Managed providers: recommendations and estimated costs
 
-**Status: research only. No account has been created and nothing has been signed up for.** Prices below come from
+**Status (milestone 5): WorkOS, Render and Backblaze B2 accounts created by the founder; Postmark pending. Nothing is
+deployed and nothing paid is active; staging waits on [founder-checklist.md](founder-checklist.md).** Prices below come from
 public pricing pages and third-party comparisons found in December 2026. Several sources disagreed with each
 other, so every figure must be checked on the provider's own pricing page before approval. Taxes and currency
 are excluded. Estimates are monthly.
@@ -40,8 +41,8 @@ cost at every size. Thumbnails and previews add roughly 5–10% that we do not b
 
 ## Keeping providers replaceable
 
-- **Sign-in:** our tables keep our own user ids. The plan is a `user_identities` table mapping a provider's user id to
-  ours (see `docs/architecture.md`). Changing provider means a new token check in the sign-in routes; projects,
+- **Sign-in:** our tables keep our own user ids; `user_identities` maps a provider's user id to ours (built in
+  milestone 5). Changing provider means a new client next to `apps/api/src/auth/workos.ts`; projects,
   records and permissions do not change.
 - **Hosting:** one Node process and standard PostgreSQL 16. No provider-specific database features. Backups are
   standard `pg_dump` plus the provider's point-in-time recovery.
@@ -49,14 +50,18 @@ cost at every size. Thumbnails and previews add roughly 5–10% that we do not b
   Moving is a bucket copy plus a configuration change. Content-addressed keys make the copy verifiable.
 - **Email:** planned as a small adapter (provider HTTP API or plain SMTP), so the provider can change with configuration.
 
+## Staging (milestone 5)
+
+About **$15–17/month** on Render (web service starter, Postgres basic-256mb, two cron jobs); B2 and WorkOS $0 at
+this size. Details and the approval step: [founder-checklist.md](founder-checklist.md), Part 0.
+
 ## Before pilots (needs approval)
 
-1. Approve providers (or ask for alternatives). Then create accounts under a BuildTandem business identity, separate
-   from any other business, with separate billing.
-2. Run the S3 driver against the chosen bucket (it has never touched a real service).
-3. Add the sign-in provider and the email adapter (password reset, invites by email, storage alert emails).
-4. Rehearse device key rotation on the hosted test copy (`docs/runbooks/device-key-rotation.md`).
-5. Store all secrets in the host's secret manager, with an offline backup of `DEVICE_KEY_SECRET` and previous keys.
+1. Apply staging and pass the real-device tests ([device-testing.md](device-testing.md), staging section).
+2. Email adapter once Postmark is set up (invites and storage alerts by email).
+3. Production environment: WorkOS production keys, larger Postgres plan with longer recovery window, second B2 region for a file copy, a domain.
+4. Rehearse device key rotation on staging (`docs/runbooks/device-key-rotation.md`).
+5. Secrets live in Render (generated) and the password manager, with an offline copy of `DEVICE_KEY_SECRET` and `BACKUP_ENCRYPTION_KEY`.
 
 ## Sources
 

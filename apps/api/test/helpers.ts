@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, type StorageConfig } from '../src/config.js';
 import { migrate } from '../src/db/migrate.js';
 
 export const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://jobsite_app:jobsite_app_dev@127.0.0.1:54329/jobsite_test';
@@ -19,11 +19,26 @@ export async function resetDb() {
   await migrate(TEST_ADMIN, () => {});
 }
 
+/**
+ * Storage for tests: local disk by default; TEST_STORAGE=s3 runs the same suite against an
+ * S3-compatible server (scripts/test-s3.sh starts one), as staging uses Backblaze B2.
+ */
+export function testStorage(): StorageConfig {
+  if (process.env.TEST_STORAGE === 's3') {
+    return {
+      driver: 's3', endpoint: process.env.TEST_S3_ENDPOINT || 'http://127.0.0.1:8333', region: 'us-east-1',
+      bucket: process.env.TEST_S3_BUCKET || 'bt-test', accessKeyId: process.env.TEST_S3_KEY || 'bt_test_key',
+      secretAccessKey: process.env.TEST_S3_SECRET || 'bt_test_secret_0123456789', checksum: 'md5',
+    };
+  }
+  return { driver: 'local', dir: mkdtempSync(join(tmpdir(), 'jobsite-files-')) };
+}
+
 export async function makeApp() {
   process.env.NODE_ENV = 'test';
   const cfg = loadConfig({
     env: 'test', databaseUrl: TEST_DB, databaseAdminUrl: TEST_ADMIN, publicOrigin: 'http://localhost:5173',
-    storage: { driver: 'local', dir: mkdtempSync(join(tmpdir(), 'jobsite-files-')) },
+    storage: testStorage(),
   });
   return buildApp(cfg);
 }
@@ -115,3 +130,16 @@ export async function inviteAs(app: App, owner: string, role: 'owner' | 'office'
   if (acc.statusCode !== 200) throw new Error(`accept ${acc.statusCode} ${acc.body}`);
   return { cookie: cookieFrom(acc), email, userId: (await api(app, cookieFrom(acc)).get('/api/me')).json().user.id as string };
 }
+
+/** Open a signed file link the way a browser would: through the app (local storage) or the storage service (S3). */
+export async function openFile(app: App, url: string) {
+  if (!/^https?:/.test(url)) {
+    const r = await app.inject({ method: 'GET', url });
+    return { statusCode: r.statusCode, rawPayload: r.rawPayload, headers: r.headers as Record<string, string | undefined> };
+  }
+  const r = await fetch(url);
+  return { statusCode: r.status, rawPayload: Buffer.from(await r.arrayBuffer()), headers: Object.fromEntries(r.headers) as Record<string, string | undefined> };
+}
+
+/** A signed link with its signature altered, for either storage driver. */
+export const forgeSignature = (url: string) => url.replace(/s=[^&]+/, 's=forged').replace(/X-Amz-Signature=[0-9a-f]+/, `X-Amz-Signature=${'0'.repeat(64)}`);

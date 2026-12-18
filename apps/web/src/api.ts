@@ -5,6 +5,8 @@ import type {
 import type { CapturePayload, OutboxItem } from './offline/db';
 import { sha256Hex } from './offline/image';
 
+export interface AuthConfig { mode: 'local' | 'workos'; deployEnv: 'local' | 'staging' | 'production'; openSignup: boolean }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code: string) { super(message); }
 }
@@ -30,7 +32,13 @@ export const api = {
   me: () => call<Me>('GET', '/api/me'),
   signup: (b: unknown) => call<{ ok: true }>('POST', '/api/auth/signup', b),
   login: (b: unknown) => call<{ ok: true }>('POST', '/api/auth/login', b),
-  logout: () => call<{ ok: true }>('POST', '/api/auth/logout', {}),
+  logout: () => call<{ ok: true; redirect?: string | null }>('POST', '/api/auth/logout', {}),
+  authConfig: () => call<AuthConfig>('GET', '/api/auth/config'),
+  /** Managed sign-in: the server keeps state + PKCE in a cookie and returns the provider's page to go to. */
+  workosStart: (b: { intent?: 'sign-in' | 'sign-up'; invite?: string }) => call<{ url: string }>('POST', '/api/auth/workos/start', b),
+  onboarding: () => call<{ email: string; name: string; canCreateCompany: boolean }>('GET', '/api/auth/onboarding'),
+  onboardCompany: (b: unknown) => call<{ ok: true }>('POST', '/api/auth/onboarding/company', b),
+  cancelOnboarding: () => call<{ ok: true; redirect: string | null }>('POST', '/api/auth/onboarding/cancel', {}),
   lookupInvite: (token: string) => call<{ email: string; role: string; company: string; hasAccount: boolean }>('GET', `/api/invites/lookup?token=${encodeURIComponent(token)}`),
   acceptInvite: (b: unknown) => call<{ ok: true }>('POST', '/api/auth/accept-invite', b),
 

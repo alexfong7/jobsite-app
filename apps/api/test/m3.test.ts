@@ -3,6 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   api, fakeHeic, fakeJpeg, fakePdf, H, inviteAs, makeApp, newProject, put, resetDb, sha, signup, TEST_DB, type App,
+  openFile, forgeSignature,
 } from './helpers.js';
 
 let app: App;
@@ -25,11 +26,11 @@ describe('photos keep the original file', () => {
     const photo = res.json().photo;
     expect(photo.originalType).toBe('image/heic');
     expect(photo.bytes).toBe(original.length);
-    const o = await app.inject({ method: 'GET', url: photo.originalUrl });
+    const o = await openFile(app, photo.originalUrl);
     expect(o.rawPayload.equals(original)).toBe(true);
     expect(o.headers['content-disposition']).toMatch(/attachment; filename="photo-.*\.heic"/);
-    expect((await app.inject({ method: 'GET', url: photo.url })).rawPayload.equals(preview)).toBe(true);
-    expect((await app.inject({ method: 'GET', url: photo.thumbUrl })).rawPayload.equals(thumb)).toBe(true);
+    expect((await openFile(app, photo.url)).rawPayload.equals(preview)).toBe(true);
+    expect((await openFile(app, photo.thumbUrl)).rawPayload.equals(thumb)).toBe(true);
   });
 
   it('refuses a preview a browser cannot show', async () => {
@@ -137,7 +138,7 @@ describe('receipts', () => {
     expect(bad.statusCode).toBe(422);
     const { res } = await uploadReceipt(cookie, {}, randomUUID(), image);
     const r = res.json().receipt;
-    expect((await app.inject({ method: 'GET', url: r.originalUrl })).rawPayload.equals(image)).toBe(true);
+    expect((await openFile(app, r.originalUrl)).rawPayload.equals(image)).toBe(true);
     expect(r.status).toBe('needs_review');
   });
 
@@ -206,7 +207,7 @@ describe('incoming invoices', () => {
     const ok = await put(app, owner, `/api/invoices/${id}/file`, { fileName: 'invoice 5531.pdf', sha256: sha(pdf) }, { file: { buf: pdf, type: 'application/pdf' } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().invoice.file).toMatchObject({ name: 'invoice 5531.pdf', type: 'application/pdf', bytes: pdf.length });
-    expect((await app.inject({ method: 'GET', url: ok.json().invoice.file.url })).rawPayload.equals(pdf)).toBe(true);
+    expect((await openFile(app, ok.json().invoice.file.url)).rawPayload.equals(pdf)).toBe(true);
     const html = Buffer.from('<html><script>alert(1)</script></html>');
     const bad = await put(app, owner, `/api/invoices/${id}/file`, { fileName: 'x.pdf', sha256: sha(html) }, { file: { buf: html, type: 'application/pdf' } });
     expect(bad.statusCode).toBe(415);
@@ -256,7 +257,7 @@ describe('project documents', () => {
     expect((await put(app, field, `/api/projects/${p.id}/documents/${randomUUID()}`, meta, { file: { buf: pdf } })).statusCode).toBe(403);
     const docs = (await api(app, field).get(`/api/projects/${p.id}/documents`)).json().documents;
     expect(docs).toHaveLength(1);
-    expect((await app.inject({ method: 'GET', url: docs[0].url })).rawPayload.equals(pdf)).toBe(true);
+    expect((await openFile(app, docs[0].url)).rawPayload.equals(pdf)).toBe(true);
     expect((await api(app, field).del(`/api/documents/${id}`)).statusCode).toBe(403);
     expect((await api(app, owner).del(`/api/documents/${id}`)).statusCode).toBe(200);
     expect((await api(app, field).get(`/api/projects/${p.id}/documents`)).json().documents).toHaveLength(0);

@@ -3,10 +3,12 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { acceptInviteSchema, loginSchema, signupSchema } from '@jobsite/shared';
 import { z } from 'zod';
+import { emailAllowed, type Config } from '../config.js';
 import type { Db } from '../db/pool.js';
 import { withTx } from '../db/pool.js';
 import { conflict, HttpError, parse, requireAuth } from '../lib/http.js';
 import { burnPasswordCheck, createSession, destroySession, hashPassword, sha256, verifyPassword } from './session.js';
+import { workosRoutes } from './workos-routes.js';
 
 /**
  * Key that locks a person's captures while they wait on a device. Derived, not stored, so the
@@ -17,12 +19,22 @@ export const deviceKeyFor = (secret: string, userId: string, companyId: string) 
 
 export interface DeviceKeys { id: string; secret: string; previous: { id: string; secret: string }[] }
 
-export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean, authPerMinute = 10, keys: DeviceKeys = { id: 'k1', secret: '', previous: [] }) {
+export function authRoutes(app: FastifyInstance, db: Db, cfg: Config, authPerMinute = 10, keys: DeviceKeys = { id: 'k1', secret: '', previous: [] }) {
+  const secureCookies = cfg.publicOrigin.startsWith('https://');
   // Tight per-IP limit on sign-in endpoints to slow password guessing.
   const strict = { config: { rateLimit: { max: authPerMinute, timeWindow: '1 minute' } } };
+  const managed = cfg.auth.mode === 'workos' ? workosRoutes(app, db, cfg as Config & { auth: { mode: 'workos' } }, authPerMinute) : null;
+  // With managed sign-in, passwords are never accepted here.
+  const passwordsOnly = async () => { if (managed) throw new HttpError(404, 'Sign in with the button on the sign-in page', 'password_signin_disabled'); };
 
-  app.post('/api/auth/signup', strict, async (req, reply) => {
+  /** What the sign-in pages should offer. Public. */
+  app.get('/api/auth/config', async () => ({
+    mode: cfg.auth.mode, deployEnv: cfg.deployEnv, openSignup: cfg.allowedEmails === null,
+  }));
+
+  app.post('/api/auth/signup', { ...strict, preHandler: passwordsOnly }, async (req, reply) => {
     const b = parse(signupSchema, req.body);
+    if (!emailAllowed(cfg.allowedEmails, b.email)) throw new HttpError(403, 'This test version is open to invited companies only.', 'not_allowed');
     const userId = randomUUID(), companyId = randomUUID();
     const pw = await hashPassword(b.password);
     try {
@@ -41,10 +53,10 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
     return reply.status(201).send({ ok: true });
   });
 
-  app.post('/api/auth/login', strict, async (req, reply) => {
+  app.post('/api/auth/login', { ...strict, preHandler: passwordsOnly }, async (req, reply) => {
     const b = parse(loginSchema, req.body);
     const bad = () => new HttpError(401, 'Email or password is incorrect', 'bad_credentials');
-    const u = (await db.query<{ id: string; password_hash: string; disabled_at: Date | null }>(
+    const u = (await db.query<{ id: string; password_hash: string | null; disabled_at: Date | null }>(
       'SELECT id, password_hash, disabled_at FROM users WHERE email = $1', [b.email])).rows[0];
     if (!u) { await burnPasswordCheck(b.password); throw bad(); }
     if (!(await verifyPassword(u.password_hash, b.password)) || u.disabled_at) throw bad();
@@ -57,8 +69,9 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
-    await destroySession(db, req, reply);
-    return { ok: true };
+    const providerSession = await destroySession(db, req, reply);
+    // Also end the WorkOS session, so the next person on a shared phone has to sign in themselves.
+    return { ok: true, redirect: managed && providerSession ? managed.logoutUrl(providerSession) : null };
   });
 
   app.get('/api/me', async (req) => {
@@ -88,7 +101,7 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
     return { email: inv.email, role: inv.role, company: inv.company, hasAccount: Boolean(existing) };
   });
 
-  app.post('/api/auth/accept-invite', strict, async (req, reply) => {
+  app.post('/api/auth/accept-invite', { ...strict, preHandler: passwordsOnly }, async (req, reply) => {
     const b = parse(acceptInviteSchema, req.body);
     const h = sha256(b.token);
     const inv = await withTx(db, { userId: null, companyId: null, inviteTokenHash: h }, async (tx) =>
@@ -97,7 +110,7 @@ export function authRoutes(app: FastifyInstance, db: Db, secureCookies: boolean,
         [h])).rows[0]);
     if (!inv) throw new HttpError(404, 'This invite link is invalid or has expired. Ask for a new one.', 'invite_invalid');
 
-    let user = (await db.query<{ id: string; password_hash: string }>('SELECT id, password_hash FROM users WHERE email = $1', [inv.email])).rows[0];
+    let user = (await db.query<{ id: string; password_hash: string | null }>('SELECT id, password_hash FROM users WHERE email = $1', [inv.email])).rows[0];
     if (user) {
       // Existing account: prove it is theirs before joining another company.
       if (!(await verifyPassword(user.password_hash, b.password))) throw new HttpError(401, 'That password does not match the existing account for this email', 'bad_credentials');

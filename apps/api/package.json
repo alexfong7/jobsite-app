@@ -8,7 +8,9 @@
     "start": "tsx src/server.ts",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/seed.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ops": "tsx src/ops/cli.ts",
+    "bundle": "node scripts/bundle.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1192.0",
@@ -17,6 +19,7 @@
     "@fastify/helmet": "13.2.1",
     "@fastify/multipart": "10.1.10",
     "@fastify/rate-limit": "11.3.0",
+    "@fastify/static": "11.0.0",
     "@jobsite/shared": "0.1.0",
     "@node-rs/argon2": "2.2.2",
     "archiver": "7.0.1",
@@ -28,6 +31,7 @@
   "devDependencies": {
     "@types/archiver": "6.0.4",
     "@types/pg": "8.23.1",
+    "esbuild": "0.28.2",
     "vitest": "5.1.2"
   }
 }

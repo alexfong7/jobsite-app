@@ -3,7 +3,7 @@
 A field and office app for small general contractors and specialty subcontractors: projects, job-site photos and receipts that work with no signal, incoming invoices, a monthly schedule with a weekly lookahead, project documents and an inspection tracker.
 The product name and brand colours are set in one place, `packages/shared/src/brand.ts` (run `npm run icons` after changing colours). BuildTandem is a standalone business: it shares no accounts, code, data or infrastructure with any other company.
 
-**Status: milestone 4, local only.** Nothing here is deployed, and no paid service is used. All demo data is fictional. Billing and email are simulated.
+**Status: milestone 5. Staging is prepared but not deployed.** It goes live only after the founder works through [docs/founder-checklist.md](docs/founder-checklist.md) and approves the cost. No paid service is active. All demo data is fictional. Billing and email are simulated.
 
 Product requirements: [docs/requirements.md](docs/requirements.md).
 
@@ -25,7 +25,9 @@ Product requirements: [docs/requirements.md](docs/requirements.md).
 - **Invoices:** authorised people can correct the payment date.
 - Captures waiting to upload are encrypted on the device per person. Someone else signing in on the same phone cannot see or send them. Status is shown as Pending, Failed or Uploaded. The key can be rotated safely ([runbook](docs/runbooks/device-key-rotation.md)).
 - Activity log: every change, with who made it. The app cannot edit or delete it.
-- Companies never see each other's data. The database enforces this, not just the app.
+- Companies never see each other's data. The database enforces this, not just the app, and a security check proves it before every deploy.
+- **Hosted sign-in (staging):** WorkOS AuthKit with verified email, invites tied to the invited address, and sign-out that also ends the WorkOS session on shared phones. Local development keeps email and password.
+- **Staging environment:** Render Blueprint (`render.yaml`), Docker image, private Backblaze B2 storage, encrypted daily backups with a weekly automatic restore drill. See [docs/staging.md](docs/staging.md).
 
 ## Run it on your computer
 
@@ -57,8 +59,19 @@ Start over at any time with `npm run db:reset && npm run seed`.
 
 ```bash
 npm test          # API (against the local database) and the upload queue
+npm run test:s3   # the API suite again, with files in an S3-compatible server (needs Docker)
 npm run e2e       # browser tests: offline photo and receipt capture, lost upload reply, shared phone, inspections
 npm run typecheck
+```
+
+Staging rehearsal (production image, simulated WorkOS, S3-compatible storage; needs Docker):
+
+```bash
+docker build -t buildtandem:rehearsal .
+scripts/rehearsal.sh up      # pre-deploy checks, then http://localhost:10000
+scripts/rehearsal.sh e2e     # hosted sign-in, offline capture, upload, shared-phone sign-out
+scripts/rehearsal.sh backup && scripts/rehearsal.sh drill
+scripts/rehearsal.sh down
 ```
 
 The e2e tests sign up a new fictional company each run, in the local dev database.
@@ -67,11 +80,13 @@ The e2e tests sign up a new fictional company each run, in the local dev databas
 
 ```
 packages/shared   roles and permissions, input rules, shared types, product name
-apps/api          Fastify API, SQL migrations, storage (local disk or S3-compatible), tests
+apps/api          Fastify API, SQL migrations, storage (local disk or S3-compatible), ops tool (src/ops), tests
 apps/web          React app, installable on phones; offline queue in src/offline
 e2e               Playwright browser tests
 docs              requirements, architecture, decisions, providers, device testing, runbooks
-scripts           local database, phone testing, icon drawing
+scripts           local database, phone testing, icon drawing, S3 tests, staging rehearsal
+Dockerfile        server image (web service and scheduled jobs)
+render.yaml       staging Blueprint for Render (applied by the founder)
 ```
 
-See [docs/requirements.md](docs/requirements.md), [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), [docs/providers.md](docs/providers.md), [docs/device-testing.md](docs/device-testing.md) and [docs/runbooks/device-key-rotation.md](docs/runbooks/device-key-rotation.md).
+See [docs/founder-checklist.md](docs/founder-checklist.md), [docs/staging.md](docs/staging.md), [docs/runbooks/backup-and-restore.md](docs/runbooks/backup-and-restore.md), [docs/requirements.md](docs/requirements.md), [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), [docs/providers.md](docs/providers.md), [docs/device-testing.md](docs/device-testing.md) and [docs/runbooks/device-key-rotation.md](docs/runbooks/device-key-rotation.md).

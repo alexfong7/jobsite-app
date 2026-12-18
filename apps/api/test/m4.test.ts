@@ -11,6 +11,8 @@ import { loadConfig } from '../src/config.js';
 import { jpegHasGps, stripLocation } from '../src/lib/exif.js';
 import {
   api, cookieFrom, fakeJpeg, fakePdf, H, inviteAs, makeApp, newProject, put, resetDb, sha, signup, TEST_ADMIN, TEST_DB, type App,
+  testStorage,
+  openFile, forgeSignature,
 } from './helpers.js';
 
 let app: App;
@@ -262,7 +264,7 @@ describe('project export', () => {
     expect(jpegHasGps(kept.read(kept.list.find((n) => n.startsWith('photos/') && n.endsWith('.jpg'))!))).toBe(true);
 
     // The stored original still has its location.
-    const stored = await app.inject({ method: 'GET', url: ph.json().photo.originalUrl });
+    const stored = await openFile(app, ph.json().photo.originalUrl);
     expect(jpegHasGps(stored.rawPayload)).toBe(true);
     const share = await c.get(`/api/photos/${ph.json().photo.id}/share-copy`);
     expect(share.statusCode).toBe(200);
@@ -378,7 +380,7 @@ describe('inspection tracker', () => {
     expect(up.statusCode).toBe(201);
     const file = up.json().inspection.files[0];
     expect(file.kind).toBe('report');
-    expect((await app.inject({ method: 'GET', url: file.url })).rawPayload.equals(pdf)).toBe(true);
+    expect((await openFile(app, file.url)).rawPayload.equals(pdf)).toBe(true);
     expect((await put(app, field.cookie, `/api/inspections/${id}/files/${fid}`, { kind: 'report', fileName: 'footing-report.pdf', sha256: sha(pdf) }, { file: { buf: pdf, type: 'application/pdf' } })).json().duplicate).toBe(true);
     expect((await put(app, field.cookie, `/api/inspections/${id}/files/${randomUUID()}`, { kind: 'report', fileName: 'x.pdf', sha256: '0'.repeat(64) }, { file: { buf: pdf } })).statusCode).toBe(422);
     expect((await c.get('/api/storage')).json().usage.categories.find((x: any) => x.category === 'inspections').bytes).toBe(pdf.length);
@@ -505,7 +507,7 @@ describe('device key rotation (server side)', () => {
   it('serves the current key id and the previous keys, derived per person', async () => {
     const cfg = loadConfig({
       env: 'test', databaseUrl: TEST_DB, databaseAdminUrl: TEST_ADMIN, publicOrigin: 'http://localhost:5173',
-      storage: { driver: 'local', dir: mkdtempSync(join(tmpdir(), 'jobsite-files-')) },
+      storage: testStorage(),
       deviceKeyId: 'k2', deviceKeySecret: 'second-secret-for-tests-0123456789abcdef', deviceKeysPrevious: [{ id: 'k1', secret: loadConfig({ env: 'test' }).deviceKeySecret }],
     });
     const rotated = await buildApp(cfg);

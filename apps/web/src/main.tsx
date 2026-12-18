@@ -5,12 +5,13 @@ import '@fontsource/barlow/700.css';
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import './styles.css';
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { registerSW } from 'virtual:pwa-register';
 import { Shell } from './components/Shell';
-import { Join, Login, Signup } from './pages/Auth';
+import { Join, Login, Signup, Welcome } from './pages/Auth';
+import { useAuthConfig } from './authConfig';
 import { ProjectPage } from './pages/ProjectPage';
 import { Home, Projects } from './pages/Projects';
 import { Activity, Team } from './pages/Team';
@@ -41,14 +42,24 @@ function Guest({ children }: { children: ReactNode }) {
   return me ? <Navigate to="/" replace /> : <>{children}</>;
 }
 
+/** Staging is labelled on every screen so test data is never mistaken for real records. */
+function EnvStrip() {
+  const cfg = useAuthConfig();
+  const staging = cfg?.deployEnv === 'staging';
+  useEffect(() => { document.documentElement.classList.toggle('env-staging', staging); }, [staging]);
+  return cfg?.deployEnv === 'staging' ? <div className="env-strip" role="note">Staging · test data only</div> : null;
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppProvider>
+      <EnvStrip />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<Guest><Login /></Guest>} />
           <Route path="/signup" element={<Guest><Signup /></Guest>} />
           <Route path="/join" element={<Join />} />
+          <Route path="/welcome" element={<Guest><Welcome /></Guest>} />
           <Route path="/" element={<Authed><Home /></Authed>} />
           <Route path="/projects" element={<Authed><Projects /></Authed>} />
           <Route path="/projects/:id" element={<Authed><ProjectPage /></Authed>} />

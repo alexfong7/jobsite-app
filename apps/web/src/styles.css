@@ -342,3 +342,8 @@ fieldset.radio .chk{align-items:flex-start}
   .insp-row .chip{font-size:11px;padding:2px 7px}
   .banner{flex-wrap:wrap}
 }
+/* Staging label: a thin bar above the app; the page moves down by its height so nothing is covered. */
+.env-strip{position:fixed;top:0;left:0;right:0;z-index:1000;pointer-events:none;box-sizing:border-box;height:calc(18px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top);display:flex;align-items:center;justify-content:center;background:repeating-linear-gradient(-45deg,#ffd43b 0 8px,#f8c300 8px 16px);color:#1b1b1b;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+html.env-staging body{box-sizing:border-box;padding-top:calc(18px + env(safe-area-inset-top))}
+@media (max-width:860px){html.env-staging .top{padding-top:8px}}
+@media print{.env-strip{display:none}html.env-staging body{padding-top:0}}

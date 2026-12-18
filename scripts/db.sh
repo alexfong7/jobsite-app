@@ -33,6 +33,7 @@ bootstrap() {
   as_pg "$PGBIN/psql" -h 127.0.0.1 -p "$PORT" -U postgres -qtA -v ON_ERROR_STOP=1 <<'SQL'
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='jobsite_owner') THEN CREATE ROLE jobsite_owner LOGIN PASSWORD 'jobsite_owner_dev'; END IF;
+  ALTER ROLE jobsite_owner CREATEDB; -- like a hosted database owner: lets the restore drill make a scratch database
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='jobsite_app') THEN CREATE ROLE jobsite_app LOGIN PASSWORD 'jobsite_app_dev' NOSUPERUSER NOBYPASSRLS; END IF;
 END $$;
 SELECT 'CREATE DATABASE jobsite OWNER jobsite_owner' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname='jobsite')\gexec

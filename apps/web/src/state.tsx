@@ -61,10 +61,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * here until the same person signs in again, when they unlock and upload.
    */
   const signOut = useCallback(async () => {
-    await api.logout().catch(() => {});
+    const r = await api.logout().catch(() => null);
     await lock();
     await cacheClear();
     setMe(null); queue.setSession(null);
+    // Managed sign-in: also end the provider's session, so the next person on this phone must sign in as themselves.
+    if (r?.redirect) location.assign(r.redirect);
   }, []);
 
   const toast = useCallback((msg: string, action?: { label: string; run: () => void }) => setT({ msg, action, id: Date.now() }), []);

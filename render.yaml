@@ -1,0 +1,107 @@
+# BuildTandem — STAGING on Render (Blueprint). Nothing here is created until the founder applies
+# it in the Render dashboard and approves the cost shown there. See docs/founder-checklist.md.
+#
+# Before applying: create the environment group "buildtandem-staging-secrets" in the dashboard
+# (WorkOS keys, Backblaze B2 settings, ALLOWED_EMAILS). Render Blueprints cannot prompt for
+# secrets inside a group, so that group is managed in the dashboard, not here.
+#
+# Estimated cost while running (Render list prices, verify on the approval screen):
+#   web service starter ~$7/mo, Postgres basic-256mb ~$6/mo + 1 GB storage, two small cron jobs
+#   ~$1/mo each (billed per minute, minimum applies). About $15–17/mo in total.
+
+version: "1"
+
+projects:
+  - name: buildtandem
+    environments:
+      - name: staging
+        # Services in this environment can only reach each other's private addresses; nothing
+        # from other projects or environments can connect in.
+        networking:
+          isolation: enabled
+        services:
+          - type: web
+            name: buildtandem-staging
+            runtime: docker
+            region: oregon
+            plan: starter
+            dockerfilePath: ./Dockerfile
+            dockerContext: .
+            healthCheckPath: /api/health
+            # Runs before each deploy goes live; any failure keeps the previous version running:
+            # app database role, migrations, company-isolation security check, storage self-test.
+            preDeployCommand: node dist/ops.mjs predeploy
+            # Deploys happen only when the founder presses "Deploy" (no deploy on every push).
+            autoDeployTrigger: "off"
+            numInstances: 1
+            maxShutdownDelaySeconds: 30
+            envVars:
+              - key: DATABASE_ADMIN_URL
+                fromDatabase: { name: buildtandem-staging-db, property: connectionString }
+              - fromGroup: buildtandem-staging-settings
+              - fromGroup: buildtandem-staging-secrets
+
+          # Encrypted logical backup to the separate backups bucket, daily ~03:17 Pacific.
+          - type: cron
+            name: buildtandem-staging-backup
+            runtime: docker
+            region: oregon
+            plan: starter
+            dockerfilePath: ./Dockerfile
+            dockerContext: .
+            schedule: "17 11 * * *"
+            dockerCommand: node dist/ops.mjs backup
+            autoDeployTrigger: "off"
+            envVars:
+              - key: DATABASE_ADMIN_URL
+                fromDatabase: { name: buildtandem-staging-db, property: connectionString }
+              - fromGroup: buildtandem-staging-settings
+              - fromGroup: buildtandem-staging-secrets
+
+          # Proves the newest backup restores: scratch database, checks, dropped. Weekly, Sunday
+          # ~04:41 Pacific; can also be started any time with "Trigger Run".
+          - type: cron
+            name: buildtandem-staging-restore-drill
+            runtime: docker
+            region: oregon
+            plan: starter
+            dockerfilePath: ./Dockerfile
+            dockerContext: .
+            schedule: "41 12 * * 0"
+            dockerCommand: node dist/ops.mjs restore-drill
+            autoDeployTrigger: "off"
+            envVars:
+              - key: DATABASE_ADMIN_URL
+                fromDatabase: { name: buildtandem-staging-db, property: connectionString }
+              - fromGroup: buildtandem-staging-settings
+              - fromGroup: buildtandem-staging-secrets
+
+        databases:
+          - name: buildtandem-staging-db
+            databaseName: buildtandem
+            user: bt_owner
+            region: oregon
+            plan: basic-256mb
+            postgresMajorVersion: "16"
+            diskSizeGB: 1
+            # No connections from the internet: only services in this environment.
+            ipAllowList: []
+
+        envVarGroups:
+          - name: buildtandem-staging-settings
+            envVars:
+              - { key: DEPLOY_ENV, value: staging }
+              - { key: AUTH_MODE, value: workos }
+              - { key: STORAGE_DRIVER, value: s3 }
+              - { key: S3_CHECKSUM, value: md5 }
+              # Private network inside Render; TLS is used for connections from outside only.
+              - { key: DATABASE_SSL, value: "off" }
+              - { key: DEVICE_KEY_ID, value: k1 }
+              # Generated once by Render. Copy each into the password manager (see checklist):
+              # losing BACKUP_ENCRYPTION_KEY makes backups unreadable; DEVICE_KEY_SECRET unlocks
+              # captures still waiting on phones.
+              - { key: APP_DB_PASSWORD, generateValue: true }
+              - { key: SESSION_SECRET, generateValue: true }
+              - { key: FILE_SIGNING_SECRET, generateValue: true }
+              - { key: DEVICE_KEY_SECRET, generateValue: true }
+              - { key: BACKUP_ENCRYPTION_KEY, generateValue: true }

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 const local = '/opt/pw-browsers/chromium';
 export default defineConfig({
   testDir: 'e2e',
+  testIgnore: ['**/staging/**'], // hosted checks: npm run e2e:staging
   timeout: 60_000,
   workers: 1,
   use: {

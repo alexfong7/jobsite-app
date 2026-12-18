@@ -1,10 +1,11 @@
-# Architecture (milestone 4)
+# Architecture (milestone 5)
 
 ## Pieces
 
 - **Web app** (`apps/web`): React and Vite, installable on a phone's home screen (PWA). It works offline for capture: the app shell is cached by a service worker, and photos go into an outbox in the browser's IndexedDB.
 - **API** (`apps/api`): Node 22, Fastify, PostgreSQL. A single process that is easy to host on any small server later.
-- **Storage**: one interface with two drivers. `local` writes files under `.data/files` and serves them through signed links. `s3` works with any S3-compatible service. The S3 driver is written but has **not** been run against a real bucket, because no vendor was approved.
+- **Storage**: one interface with two drivers. `local` writes files under `.data/files` and serves them through signed links. `s3` works with any S3-compatible service (Backblaze B2 for staging). The whole API test suite runs against both (`npm run test:s3` uses an S3-compatible server with signature checks); it has not yet touched B2 itself.
+- **Operations tool** (`apps/api/src/ops`): database role setup, migrations, the company-isolation security check, the storage self-test, encrypted backups and the restore drill. Hosting runs it before every deploy and on a schedule. See [staging.md](staging.md).
 - **Shared** (`packages/shared`): roles, default permissions and input rules. The web app and API use the same code, so the buttons people see match what the server allows.
 
 **One set of records.** Phones and computers use the same API and the same database rows. There is no
@@ -27,15 +28,17 @@ Office or Field, so a company cannot lock itself out. New roles later mean a new
 
 ## Sign-in, and changing provider later
 
-Today: our own email and password (Argon2id), server sessions in an httpOnly cookie. Everything else in the API
-depends only on the result of `loadAuth()` (`apps/api/src/auth/session.ts`): a user id, company id, role and
-permissions. Business tables point to our own user ids, never to emails or a provider's ids.
+Two modes, chosen by `AUTH_MODE`:
+- `local` (development and tests): email and password (Argon2id).
+- `workos` (staging, later production): WorkOS AuthKit hosted pages. WorkOS handles password reset, email
+  verification, passkeys and MFA. Password endpoints are turned off.
 
-To move to a managed provider (for password reset by email, Google and Apple sign-in), the plan is:
-add a `user_identities` table (provider, provider's user id → our user id), verify the provider's token in the
-sign-in routes, then create the same session as now. Projects, photos, receipts, permissions and the audit log do
-not change. Existing users are matched by verified email on first sign-in. This is an evaluation item before pilots
-(see decisions).
+Either way the result is our own server session in an httpOnly cookie, and everything else in the API depends only on
+`loadAuth()` (`apps/api/src/auth/session.ts`): a user id, company id, role and permissions. Business tables point to
+our own user ids. `user_identities` maps a provider's user id to ours; existing people are linked by verified email
+on first managed sign-in. Company access always comes from our memberships, never from the provider. The
+flow, its checks (state, PKCE, verified email, invite email match) and shared-phone sign-out are described in
+[staging.md](staging.md). Moving to another provider means a new client file next to `auth/workos.ts`.
 
 ## Plans and storage
 
@@ -100,7 +103,9 @@ phone re-seals waiting captures with the current key at sign-in. See `docs/runbo
 | The same supplier invoice entered twice | A unique index on company + vendor + invoice number (ignoring void and removed ones). |
 | Two people editing at once | Projects, receipts, invoices and schedule items have version numbers. A save based on an old version is refused, with a message to reload. |
 | Stolen session or forged request | Session cookie is httpOnly and SameSite=Lax. Only a hash of the token is stored. Changes need a custom header, and the Origin is checked. Sign-in is rate-limited. Passwords use Argon2id. |
-| Photo links shared outside the company | Links are signed and expire after 15 minutes. The files are never public. |
+| Photo links shared outside the company | Links are signed and expire after 15 minutes. The files are never public; the pre-deploy storage self-test fails if the bucket allows unsigned access. |
+| A change that weakens company isolation | The pre-deploy security check blocks the deploy: every company table must have forced row-level security, the app role must not own tables, bypass row security, delete records or edit the activity log. |
+| Database lost or corrupted | Provider backups with point-in-time recovery, plus our own encrypted daily backup in a separate bucket under Object Lock, proved weekly by an automatic restore drill ([runbook](runbooks/backup-and-restore.md)). |
 | Removed team member keeps access | Membership is checked on every request. Removing someone also ends their sessions. |
 
 ## The upload queue (`apps/web/src/offline/sync.ts`)
@@ -116,8 +121,8 @@ phone re-seals waiting captures with the current key at sign-in. See `docs/runbo
 
 - **Email:** invite links are shown on screen to copy and send. Storage alert emails are only logged (`[simulated email]`). No email service is approved.
 - **Billing:** plan and storage changes are recorded but nothing is charged; the app labels this "Simulated".
-- **Storage:** local disk. The S3 driver is untested against a real service.
+- **Storage:** local disk in development. S3 driver tested against an S3-compatible server, not yet against B2 itself (first staging deploy does that, via the storage self-test).
 - **Demo photos, receipts and PDFs:** generated, labelled fictional in the seed script and on the PDFs.
 - **Receipt reading (text extraction):** not built. There is an adapter (`apps/api/src/receipts/reader.ts`) with only a "none" setting; a paid provider can be plugged in later as an add-on.
 - **Real-device testing:** not done; checklist in docs/device-testing.md.
-- **Hosting:** none. Everything runs on your computer. Provider research: docs/providers.md.
+- **Hosting:** staging is defined (`render.yaml`) and rehearsed locally with a **simulated** WorkOS; not deployed until the founder applies it. See [staging.md](staging.md) and [founder-checklist.md](founder-checklist.md).
